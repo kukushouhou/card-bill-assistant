@@ -13,8 +13,7 @@ import {
   ymd,
 } from '../../lib/dates';
 import { computeRuleCycle, openMissingCycle } from '../bills/ledger';
-import { materializeCustomReminderOccurrences, occurrenceToView, type CustomOccurrenceLike } from './custom-occurrences';
-import { customTargetDatesBetween, type CustomScheduleLike } from './custom-schedule';
+import { occurrenceToView, type CustomOccurrenceLike } from './custom-occurrences';
 
 /** 卡档案的最小结构（便于纯函数测试与复用） */
 export interface CardLike {
@@ -275,23 +274,6 @@ export function collectCardEvents(
   return events;
 }
 
-export interface CustomReminderLike {
-  id: number;
-  name: string;
-  businessType: string;
-  type: string;
-  interval: number;
-  anchorDate: Date;
-  dayOfWeek: number | null;
-  dayOfMonth: number | null;
-  monthOfYear: number | null;
-  specificDate: Date | null;
-  daysBefore: number[];
-  fixedAmount: number | null;
-  note: string | null;
-  enabled: boolean;
-}
-
 export interface CustomEvent {
   type: 'custom';
   refId: number;
@@ -362,10 +344,10 @@ export interface UpcomingItem {
 export function collectUpcoming(
   cards: CardLike[],
   billsByCard: Map<number, BillLike[]>,
-  customs: CustomReminderLike[],
+  customOccurrences: CustomOccurrenceLike[],
   today: Date,
   days = 30,
-  customOccurrences: CustomOccurrenceLike[] = [],
+  businessDay: Date = today,
 ): UpcomingItem[] {
   const items: UpcomingItem[] = [];
   const horizon = addDays(today, days);
@@ -465,41 +447,19 @@ export function collectUpcoming(
     }
   }
 
-  const occurrenceByTarget = new Map(
-    customOccurrences
-      .filter((occurrence) => occurrence.reminderId != null)
-      .map((occurrence) => [`${occurrence.reminderId}:${ymd(occurrence.targetDate)}`, occurrence] as const),
-  );
-  for (const r of customs) {
-    if (!r.enabled) continue;
-    const targets = customTargetDatesBetween(r as CustomScheduleLike, today, horizon);
-    for (const target of targets) {
-      if (target >= today && target <= horizon) {
-        const occurrence = occurrenceByTarget.get(`${r.id}:${ymd(target)}`);
-        if (occurrence && (occurrence.status !== 'open' || occurrence.suspended)) continue;
-        const isBill = r.businessType === 'fixed_bill' || r.businessType === 'dynamic_bill';
-        items.push({
-          sourceKey: `custom:${r.id}:${ymd(target)}`,
-          date: ymd(target),
-          type: 'custom',
-          title: r.name,
-          detail: r.note || '',
-          amount: occurrence?.amount ?? (r.businessType === 'fixed_bill' ? r.fixedAmount : null),
-          minAmount: null,
-          annualFeeAmount: null,
-          currency: isBill ? 'CNY' : null,
-          paid: isBill ? false : null,
-          paidStatus: isBill && occurrence ? 'unpaid' : null,
-          paidAmount: null,
-          daysLeft: daysBetween(today, target),
-          hasBill: isBill && occurrence != null,
-          customOccurrenceId: occurrence?.id ?? null,
-          customBusinessType: r.businessType,
-          customAction: r.businessType === 'general' ? 'complete' : 'pay',
-          actionable: occurrence != null,
-        });
-      }
-    }
+  for (const row of customOccurrences) {
+    if (row.reminderId == null || row.status !== 'open' || row.suspended || row.targetDate < today || row.targetDate > horizon) continue;
+    const actionable = row.availableDate <= businessDay;
+    const isBill = row.businessType !== 'general';
+    items.push({
+      sourceKey: `custom:${row.reminderId}:${ymd(row.targetDate)}`,
+      date: ymd(row.targetDate), type: 'custom', title: row.name, detail: row.note || '',
+      amount: row.amount, minAmount: null, annualFeeAmount: null, currency: isBill ? 'CNY' : null,
+      paid: isBill ? false : null, paidStatus: isBill && actionable ? 'unpaid' : null,
+      paidAmount: null, daysLeft: daysBetween(today, row.targetDate),
+      hasBill: isBill && actionable, customOccurrenceId: actionable ? row.id : null,
+      customBusinessType: row.businessType, customAction: isBill ? 'pay' : 'complete', actionable,
+    });
   }
 
   return items.sort((a, b) => (a.date === b.date ? orderOf(a.type) - orderOf(b.type) : a.date < b.date ? -1 : 1));
@@ -562,7 +522,6 @@ export function buildBillsByCard(billRows: BillRowWithLinks[]): Map<number, Bill
 
 export async function collectTodayEvents() {
   const now = today();
-  await materializeCustomReminderOccurrences(now);
   const cards = await prisma.card.findMany({ where: { status: 'active', hidden: false } });
   const periods = [-1, 0, 1].map((o) => {
     const { year, month } = monthParts(now, o);
@@ -586,7 +545,7 @@ export async function collectTodayEvents() {
   );
 
   const occurrences = await prisma.customReminderOccurrence.findMany({
-    where: { status: 'open', suspended: false, reminder: { enabled: true } },
+    where: { status: 'open', suspended: false, availableDate: { lte: now }, reminder: { enabled: true } },
     include: { reminder: { select: { enabled: true } } },
   });
   const customEvents = occurrences.flatMap((occurrence) =>

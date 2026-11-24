@@ -5,6 +5,7 @@ import express, { type Router } from 'express';
 import { fromYmd } from '../src/lib/dates';
 
 const prisma = vi.hoisted(() => ({
+  $transaction: vi.fn(), $queryRaw: vi.fn(),
   card: { findMany: vi.fn(), findUnique: vi.fn() },
   bill: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
   customReminder: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
@@ -75,6 +76,7 @@ function fixedCard(overrides: Record<string, unknown> = {}) {
 describe('账单卡片范围', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.$transaction.mockImplementation(run => run(prisma));
     prisma.card.findMany.mockResolvedValue([]);
     prisma.bill.findMany.mockResolvedValue([]);
     prisma.bill.findFirst.mockResolvedValue(null);
@@ -240,6 +242,7 @@ describe('账单卡片范围', () => {
 describe('提醒卡片范围', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.$transaction.mockImplementation(run => run(prisma));
     prisma.card.findMany.mockResolvedValue([]);
     prisma.bill.findMany.mockResolvedValue([]);
     prisma.customReminder.findMany.mockResolvedValue([]);
@@ -273,6 +276,7 @@ describe('提醒卡片范围', () => {
 describe('自定义提醒期次处理', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prisma.$transaction.mockImplementation(run => run(prisma));
     prisma.customReminderOccurrence.update.mockResolvedValue({});
     prisma.customReminderOccurrence.updateMany.mockResolvedValue({ count: 1 });
     prisma.customReminderOccurrence.createMany.mockResolvedValue({ count: 0 });
@@ -292,8 +296,8 @@ describe('自定义提醒期次处理', () => {
       expect(response.status).toBe(200);
     });
 
-    expect(prisma.customReminderOccurrence.update).toHaveBeenCalledWith({
-      where: { id: 9 },
+    expect(prisma.customReminderOccurrence.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 9, availableDate: { lte: expect.any(Date) }, suspended: false }),
       data: { status: 'completed', completedAt: expect.any(Date) },
     });
   });
@@ -330,8 +334,8 @@ describe('自定义提醒期次处理', () => {
       expect(paid.status).toBe(200);
     });
 
-    expect(prisma.customReminderOccurrence.update).toHaveBeenCalledWith({
-      where: { id: 10 },
+    expect(prisma.customReminderOccurrence.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 10, availableDate: { lte: expect.any(Date) }, suspended: false }),
       data: { status: 'paid', amount: 88.6, completedAt: expect.any(Date) },
     });
   });
@@ -354,8 +358,8 @@ describe('自定义提醒期次处理', () => {
       expect(response.status).toBe(200);
     });
 
-    expect(prisma.customReminderOccurrence.update).toHaveBeenCalledWith({
-      where: { id: 11 },
+    expect(prisma.customReminderOccurrence.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 11, availableDate: { lte: expect.any(Date) }, suspended: false }),
       data: { status: 'open', completedAt: null },
     });
   });
@@ -379,7 +383,8 @@ describe('自定义提醒期次处理', () => {
       disabledAt: fromYmd('2026-08-10'),
       hideOpenWhenDisabled: true,
     });
-    prisma.customReminder.update.mockResolvedValue({});
+    prisma.customReminder.update.mockImplementation(async ({ data }) => ({ ...(await prisma.customReminder.findUnique()), ...data }));
+    prisma.customReminderOccurrence.findMany.mockResolvedValue([]);
 
     await withServer('/api/reminders', remindersRouter, async (url) => {
       const response = await fetch(`${url}/api/reminders/custom/12`, {

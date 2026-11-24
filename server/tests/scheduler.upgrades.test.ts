@@ -5,6 +5,7 @@ const cron = vi.hoisted(() => ({ schedule: vi.fn(), destroy: vi.fn() }));
 const sync = vi.hoisted(() => vi.fn());
 const collect = vi.hoisted(() => vi.fn());
 const remindUpgrade = vi.hoisted(() => vi.fn());
+vi.mock('../src/jobs/occurrence-job', () => ({ runOccurrenceJob: vi.fn(async () => {}), waitForOccurrenceJob: vi.fn(async () => {}) }));
 vi.mock('node-cron', () => ({ default: { schedule: cron.schedule } }));
 vi.mock('../src/lib/prisma', () => ({ prisma: {} }));
 vi.mock('../src/modules/email/email.service', () => ({ syncAllEnabledAccounts: sync }));
@@ -48,15 +49,15 @@ afterEach(async () => {
 });
 
 describe('持续运行的统一调度器', () => {
-  it('必选等待期间定时器持续运行，每分钟只进入升级通知分支', async () => {
+  it('必选等待期间定时器持续运行，每十分钟只进入升级通知分支', async () => {
     mode('required_wait');
     startScheduler();
     startScheduler();
     expect(cron.schedule).toHaveBeenCalledTimes(1);
-    expect(cron.schedule).toHaveBeenCalledWith('* * * * *', expect.any(Function));
-    for (let minute = 0; minute <= 10; minute++) await tick(8, minute);
+    expect(cron.schedule).toHaveBeenCalledWith('*/10 * * * *', expect.any(Function), { timezone: 'Asia/Shanghai' });
+    for (const minute of [0, 10, 20]) await tick(8, minute);
     await tick(8, 30);
-    expect(remindUpgrade).toHaveBeenCalledTimes(12);
+    expect(remindUpgrade).toHaveBeenCalledTimes(4);
     expect(sync).not.toHaveBeenCalled();
     expect(collect).not.toHaveBeenCalled();
     expect(cron.destroy).not.toHaveBeenCalled();
@@ -77,12 +78,12 @@ describe('持续运行的统一调度器', () => {
   it.each(['ready', 'optional_wait', 'failed'] as const)('%s 保持每日提醒与两小时同步的原有触发时刻', async (state) => {
     mode(state);
     startScheduler();
-    await tick(7, 59);
+    await tick(7, 50);
     expect(sync).not.toHaveBeenCalled();
     await tick(8, 0);
     expect(sync).toHaveBeenCalledTimes(1);
     expect(collect).toHaveBeenCalledTimes(1);
-    await tick(8, 1);
+    await tick(8, 10);
     await tick(8, 30);
     expect(sync).toHaveBeenCalledTimes(2);
     await tick(9, 30);
@@ -105,9 +106,9 @@ describe('持续运行的统一调度器', () => {
   it('升级完成后使用同一定时器恢复日常任务，无须重新启动', async () => {
     mode('required_wait');
     startScheduler();
-    await tick(7, 58);
+    await tick(7, 40);
     mode('executing');
-    await tick(7, 59);
+    await tick(7, 50);
     mode('ready');
     await tick(8, 0);
     expect(collect).toHaveBeenCalledTimes(1);
@@ -119,9 +120,9 @@ describe('持续运行的统一调度器', () => {
   it('部分迁移失败后同一定时器恢复同步和日常提醒，停止未迁移催办', async () => {
     mode('required_wait');
     startScheduler();
-    await tick(7, 58);
+    await tick(7, 40);
     mode('executing');
-    await tick(7, 59);
+    await tick(7, 50);
     mode('failed');
     await tick(8, 0);
     await tick(8, 30);
@@ -132,12 +133,12 @@ describe('持续运行的统一调度器', () => {
     expect(cron.destroy).not.toHaveBeenCalled();
   });
 
-  it('升级通知检查失败不破坏调度器，下一分钟仍可重试', async () => {
+  it('升级通知检查失败不破坏调度器，下一个检查点仍可重试', async () => {
     mode('required_wait');
     remindUpgrade.mockRejectedValueOnce(new Error('临时故障'));
     startScheduler();
-    await tick(8, 1);
-    await tick(8, 2);
+    await tick(8, 10);
+    await tick(8, 20);
     expect(remindUpgrade).toHaveBeenCalledTimes(2);
     expect(sync).not.toHaveBeenCalled();
     expect(isSchedulerStarted()).toBe(true);
@@ -159,7 +160,7 @@ describe('持续运行的统一调度器', () => {
     finish();
     await drain;
     expect(isSchedulerStarted()).toBe(true);
-    await tick(8, 11);
+    await tick(8, 20);
     expect(remindUpgrade).toHaveBeenCalledTimes(2);
   });
 

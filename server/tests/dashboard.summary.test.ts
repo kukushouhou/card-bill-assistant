@@ -198,6 +198,7 @@ describe('首页当前待还聚合', () => {
       customRow({ id: 2, businessType: 'dynamic_bill', amount: null, name: '水电', targetDate: fromYmd('2026-07-15') }),
       customRow({ id: 3, businessType: 'general', amount: 50, name: '体检', targetDate: fromYmd('2026-08-10') }),
       customRow({ id: 4, businessType: 'fixed_bill', amount: 80, status: 'paid', targetDate: fromYmd('2026-08-20') }),
+      customRow({ id: 5, businessType: 'fixed_bill', amount: 3000, availableDate: fromYmd('2026-09-10'), targetDate: fromYmd('2026-09-11') }),
     ]);
 
     const currentPeriod = (await fetchSummary()).currentPeriod as Record<string, unknown>;

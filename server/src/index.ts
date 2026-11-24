@@ -11,7 +11,7 @@ import { ApiError, formatValidationIssues } from './lib/errors';
 import { prisma } from './lib/prisma';
 import { recomputePrimary } from './lib/card-groups';
 import { startScheduler, stopScheduler } from './jobs/scheduler';
-import { materializeCustomReminderOccurrences } from './modules/reminders/custom-occurrences';
+import { runOccurrenceJob } from './jobs/occurrence-job';
 import setupRoutes from './routes/setup.routes';
 import authRoutes from './routes/auth.routes';
 import cardsRoutes from './routes/cards.routes';
@@ -126,7 +126,7 @@ async function main(): Promise<void> {
     // 启动时按套卡归组标记优先显示卡（手动指定优先，自动推导不覆盖）
     await recomputePrimary().catch((err) => console.error('[cards] 优先显示重算失败:', err));
     // 补齐停机期间已经到最早提醒日的自定义提醒期次。
-    await materializeCustomReminderOccurrences().catch((err) => console.error('[reminders] 自定义提醒期次补齐失败:', err));
+    await runOccurrenceJob();
   } else {
     console.log(installedAt
       ? '[upgrade] 必选迁移或迁移执行期间，业务更新与推送已暂停'

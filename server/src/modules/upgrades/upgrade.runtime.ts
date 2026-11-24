@@ -39,14 +39,12 @@ export async function waitForBusinessWrites(): Promise<void> {
   await new Promise<void>((resolve) => idleWaiters.add(resolve));
 }
 
-const IMPLICIT_WRITE_GET_PREFIXES = ['/bills', '/dashboard', '/reminders'];
 
 /**
- * 挂载在业务 API 之前：可选迁移等待期间正常放行；必选等待和执行期间禁止写入及隐式写入查询。
+ * 挂载在业务 API 之前：可选迁移等待期间正常放行；必选等待和执行期间禁止业务写入，允许只读查询。
  */
 export function upgradeBusinessGate(req: Request, res: Response, next: NextFunction): void {
-  const writeLike = !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-    || IMPLICIT_WRITE_GET_PREFIXES.some((prefix) => req.path.startsWith(prefix));
+  const writeLike = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
   if (isUpgradeBusinessBlocked() && writeLike) {
     res.status(503).json({ error: '系统正在处理版本升级，完成后即可继续操作' });
     return;

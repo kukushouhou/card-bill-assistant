@@ -1,19 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import type { CustomReminderOccurrence, Prisma } from '../generated/prisma/client';
 import { ApiError, asyncHandler } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { addDays, fromYmd, today, ymd } from '../lib/dates';
-import { buildBillsByCard, collectTodayEvents, collectUpcoming, type CardLike, type CustomReminderLike } from '../modules/reminders/reminder.engine';
+import { buildBillsByCard, collectTodayEvents, collectUpcoming, type CardLike } from '../modules/reminders/reminder.engine';
 import { collectTodoItems } from '../modules/reminders/todos';
 import { readOverdueBasis } from '../modules/bills/paid';
 import type { LedgerBillInput, LedgerCard } from '../modules/bills/ledger';
 import {
   customOccurrenceDaysOverdue,
-  materializeCustomReminderOccurrences,
   occurrenceToView,
-  syncOpenCustomReminderOccurrences,
 } from '../modules/reminders/custom-occurrences';
+import { prepareReminderOccurrences, trackRuleSave, withReminderLock } from '../modules/reminders/occurrence-generation';
 import { nextCustomTargetDates, scheduleFromInput } from '../modules/reminders/custom-schedule';
 
 const router = Router();
@@ -171,74 +171,85 @@ router.get('/custom', asyncHandler(async (_req, res) => {
 router.post('/custom', asyncHandler(async (req, res) => {
   const input = customSchema.parse(req.body);
   const now = today();
-  const created = await prisma.customReminder.create({
-    data: {
-      ...customData(input, now),
-      disabledAt: input.enabled ? null : now,
-      hideOpenWhenDisabled: !input.enabled,
-    },
-  });
-  if (input.enabled) await materializeCustomReminderOccurrences(now, [created.id]);
+  const created = await trackRuleSave(prisma.$transaction(async tx => {
+    const reminder = await tx.customReminder.create({
+      data: { ...customData(input, now), disabledAt: input.enabled ? null : now, hideOpenWhenDisabled: !input.enabled },
+    });
+    if (reminder.enabled) await prepareReminderOccurrences(tx, reminder, now);
+    return reminder;
+  }));
   res.status(201).json({ id: created.id });
 }));
 
 router.put('/custom/:id', asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) throw new ApiError(400, '非法提醒 ID');
-  const existing = await prisma.customReminder.findUnique({ where: { id } });
-  if (!existing) throw new ApiError(404, '提醒不存在');
   const input = customSchema.parse(req.body);
-  if (existing.enabled && !input.enabled && !input.disableMode) {
-    throw new ApiError(400, '停用时请选择如何处理当前未处理项');
-  }
+  await trackRuleSave(withReminderLock(id, async tx => {
+    const existing = await tx.customReminder.findUnique({ where: { id } });
+    if (!existing) throw new ApiError(404, '提醒不存在');
+    if (existing.enabled && !input.enabled && !input.disableMode) {
+      throw new ApiError(400, '停用时请选择如何处理当前未处理项');
+    }
 
-  const now = today();
-  const scheduleChanged = scheduleFieldsChanged(existing, input);
-  const daysChanged = JSON.stringify(cleanDaysBefore((existing.daysBefore as number[]) ?? []))
-    !== JSON.stringify(cleanDaysBefore(input.daysBefore));
-  const billRuleChanged = existing.businessType !== input.businessType
-    || Number(existing.fixedAmount ?? 0) !== Number(input.businessType === 'fixed_bill' ? input.fixedAmount ?? 0 : 0);
-  const enabling = !existing.enabled && input.enabled;
-  const disabling = existing.enabled && !input.enabled;
-  await prisma.customReminder.update({
-    where: { id },
-    data: {
-      ...customData(input, scheduleChanged || enabling ? now : undefined),
-      disabledAt: input.enabled ? null : disabling ? now : existing.disabledAt ?? now,
-      hideOpenWhenDisabled: input.enabled
-        ? false
-        : disabling
-          ? input.disableMode === 'suspend_open'
-          : existing.hideOpenWhenDisabled,
-    },
-  });
+    const now = today();
+    const scheduleChanged = scheduleFieldsChanged(existing, input);
+    const daysChanged = JSON.stringify(cleanDaysBefore((existing.daysBefore as number[]) ?? []))
+      !== JSON.stringify(cleanDaysBefore(input.daysBefore));
+    const billRuleChanged = existing.businessType !== input.businessType
+      || Number(existing.fixedAmount ?? 0) !== Number(input.businessType === 'fixed_bill' ? input.fixedAmount ?? 0 : 0);
+    const enabling = !existing.enabled && input.enabled;
+    const disabling = existing.enabled && !input.enabled;
+    const saved = await tx.customReminder.update({
+      where: { id },
+      data: {
+        ...customData(input, scheduleChanged || enabling ? now : undefined),
+        disabledAt: input.enabled ? null : disabling ? now : existing.disabledAt ?? now,
+        hideOpenWhenDisabled: input.enabled
+          ? false
+          : disabling
+            ? input.disableMode === 'suspend_open'
+            : existing.hideOpenWhenDisabled,
+      },
+    });
 
-  if (enabling) {
-    if (scheduleChanged || daysChanged || billRuleChanged) {
-      await syncOpenCustomReminderOccurrences(id, now);
-    } else {
-      await prisma.customReminderOccurrence.updateMany({
+    if (enabling && !scheduleChanged && !daysChanged && !billRuleChanged) {
+      // 恢复停用前留存的期次；新锚点只负责后续日期。
+      await tx.customReminderOccurrence.updateMany({
         where: { reminderId: id, status: 'open' },
         data: { suspended: false, name: input.name, note: input.note || null },
       });
-      await materializeCustomReminderOccurrences(now, [id]);
+      await prepareReminderOccurrences(tx, saved, now);
+    } else {
+      await prepareReminderOccurrences(tx, saved, now, true);
     }
-  } else {
-    await syncOpenCustomReminderOccurrences(id, now);
-  }
+  }));
   res.json({ ok: true });
 }));
 
 router.delete('/custom/:id', asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
-  const existing = await prisma.customReminder.findUnique({ where: { id } });
-  if (!existing) throw new ApiError(404, '提醒不存在');
-  await prisma.$transaction(async (tx) => {
+  if (!Number.isInteger(id) || id < 1) throw new ApiError(400, '非法提醒 ID');
+  await withReminderLock(id, async tx => {
+    const existing = await tx.customReminder.findUnique({ where: { id } });
+    if (!existing) throw new ApiError(404, '提醒不存在');
     await tx.customReminderOccurrence.deleteMany({ where: { reminderId: id, status: 'open' } });
     await tx.customReminder.delete({ where: { id } });
   });
   res.json({ ok: true });
 }));
+
+async function saveOccurrenceAction(row: CustomReminderOccurrence, data: Prisma.CustomReminderOccurrenceUpdateManyMutationInput) {
+  const day = today();
+  if (row.availableDate > day) throw new ApiError(400, '该期尚未到办理日期');
+  const update = (db: Pick<Prisma.TransactionClient, 'customReminderOccurrence'>) => db.customReminderOccurrence.updateMany({
+    where: { id: row.id, availableDate: { lte: day }, suspended: false, businessType: row.businessType,
+      status: row.status, amount: row.amount, updatedAt: row.updatedAt },
+    data,
+  });
+  const result = row.reminderId == null ? await update(prisma) : await withReminderLock(row.reminderId, update);
+  if (!result.count) throw new ApiError(409, '该期已变化，请刷新后重试');
+}
 
 router.post('/occurrences/:id/complete', asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
@@ -246,10 +257,7 @@ router.post('/occurrences/:id/complete', asyncHandler(async (req, res) => {
   if (!occurrence || occurrence.suspended) throw new ApiError(404, '提醒期次不存在');
   if (occurrence.businessType !== 'general') throw new ApiError(400, '该期次应使用还款操作');
   if (occurrence.status !== 'open') throw new ApiError(400, '该提醒已经完成');
-  await prisma.customReminderOccurrence.update({
-    where: { id },
-    data: { status: 'completed', completedAt: new Date() },
-  });
+  await saveOccurrenceAction(occurrence, { status: 'completed', completedAt: new Date() });
   res.json({ ok: true });
 }));
 
@@ -261,11 +269,12 @@ router.put('/occurrences/:id/paid', asyncHandler(async (req, res) => {
   }).parse(req.body);
   const occurrence = await prisma.customReminderOccurrence.findUnique({ where: { id } });
   if (!occurrence || occurrence.suspended) throw new ApiError(404, '账单期次不存在');
+  if (occurrence.availableDate > today()) throw new ApiError(400, '该期尚未到办理日期');
   if (occurrence.businessType !== 'fixed_bill' && occurrence.businessType !== 'dynamic_bill') {
     throw new ApiError(400, '该期次不是账单');
   }
   if (input.action === 'unpaid') {
-    await prisma.customReminderOccurrence.update({ where: { id }, data: { status: 'open', completedAt: null } });
+    await saveOccurrenceAction(occurrence, { status: 'open', completedAt: null });
     res.json({ ok: true });
     return;
   }
@@ -273,22 +282,18 @@ router.put('/occurrences/:id/paid', asyncHandler(async (req, res) => {
     ? input.amount ?? (occurrence.amount == null ? null : Number(occurrence.amount))
     : occurrence.amount == null ? null : Number(occurrence.amount);
   if (amount == null) throw new ApiError(400, '请输入本期账单金额');
-  await prisma.customReminderOccurrence.update({
-    where: { id },
-    data: { status: 'paid', amount, completedAt: new Date() },
-  });
+  await saveOccurrenceAction(occurrence, { status: 'paid', amount, completedAt: new Date() });
   res.json({ ok: true });
 }));
 
 router.get('/todos', asyncHandler(async (_req, res) => {
   const now = today();
   const overdueBasis = await readOverdueBasis(prisma);
-  await materializeCustomReminderOccurrences(now);
   const [cards, billRows, customRows] = await Promise.all([
     prisma.card.findMany({ where: { hidden: false } }),
     prisma.bill.findMany({ include: { cards: { select: { cardId: true } } } }),
     prisma.customReminderOccurrence.findMany({
-      where: { status: 'open', suspended: false, targetDate: { lt: addDays(now, 3) } },
+      where: { status: 'open', suspended: false, availableDate: { lte: now }, targetDate: { lt: addDays(now, 3) } },
     }),
   ]);
 
@@ -355,28 +360,19 @@ router.get('/today', asyncHandler(async (_req, res) => {
 router.get('/upcoming', asyncHandler(async (req, res) => {
   const days = Math.min(120, Math.max(1, Number(req.query.days) || 30));
   const now = req.query.date ? fromYmd(String(req.query.date)) : today();
-  await materializeCustomReminderOccurrences(now);
-  const [cards, billRows, customs, occurrenceRows] = await Promise.all([
+  const [cards, billRows, occurrenceRows] = await Promise.all([
     prisma.card.findMany({ where: { status: 'active', hidden: false } }),
     prisma.bill.findMany({
       where: { card: { hidden: false } },
       include: { cards: { select: { cardId: true } } },
     }),
-    prisma.customReminder.findMany(),
-    prisma.customReminderOccurrence.findMany({ where: { targetDate: { gte: now, lte: addDays(now, days) } } }),
+    prisma.customReminderOccurrence.findMany({ where: { status: 'open', suspended: false, reminder: { enabled: true }, targetDate: { gte: now, lte: addDays(now, days) } } }),
   ]);
 
   const items = collectUpcoming(
     cards.map((card) => ({ ...card, remindDaysBefore: (card.remindDaysBefore as number[]) ?? [3, 1, 0] }) as CardLike),
     buildBillsByCard(billRows),
-    customs.map((reminder) => ({
-      ...reminder,
-      daysBefore: (reminder.daysBefore as number[]) ?? [],
-      fixedAmount: reminder.fixedAmount == null ? null : Number(reminder.fixedAmount),
-    }) as CustomReminderLike),
-    now,
-    days,
-    occurrenceRows.map(occurrenceToView),
+    occurrenceRows.map(occurrenceToView), now, days, today(),
   );
   res.json({ days, items });
 }));

@@ -1,103 +1,54 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fromYmd } from '../src/lib/dates';
+import { describe, expect, it, vi } from 'vitest';
+import type { CustomReminder, Prisma } from '../src/generated/prisma/client';
+import { addDays, fromYmd } from '../src/lib/dates';
+import { prepareReminderOccurrences } from '../src/modules/reminders/occurrence-generation';
 
-const prisma = vi.hoisted(() => ({
-  customReminder: { findMany: vi.fn(), findUnique: vi.fn() },
-  customReminderOccurrence: { createMany: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn() },
-}));
-vi.mock('../src/lib/prisma', () => ({ prisma }));
-
-import {
-  materializeCustomReminderOccurrences,
-  syncOpenCustomReminderOccurrences,
-} from '../src/modules/reminders/custom-occurrences';
-
-function reminder(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 1,
-    name: '房贷',
-    businessType: 'fixed_bill',
-    type: 'monthly',
-    interval: 1,
-    anchorDate: fromYmd('2026-08-01'),
-    dayOfWeek: null,
-    dayOfMonth: 15,
-    monthOfYear: null,
-    specificDate: null,
-    daysBefore: [7, 3, 0],
-    fixedAmount: 5000,
-    note: null,
-    enabled: true,
-    disabledAt: null,
-    hideOpenWhenDisabled: false,
-    ...overrides,
-  };
+const day = fromYmd('2026-11-24');
+const target = addDays(day, 3);
+function rule(overrides: Partial<CustomReminder> = {}): CustomReminder {
+  return { id: 12, name: '房租', type: 'once', businessType: 'fixed_bill', interval: 1, anchorDate: day,
+    specificDate: target, daysBefore: [1], fixedAmount: 3000, enabled: true, hideOpenWhenDisabled: false,
+    note: null, disabledAt: null, ...overrides } as CustomReminder;
+}
+function fixture(rows: object[] = []) {
+  const occurrences = { findMany: vi.fn().mockResolvedValue(rows), createMany: vi.fn(), deleteMany: vi.fn() };
+  return { occurrences, tx: { customReminderOccurrence: occurrences } as unknown as Prisma.TransactionClient };
 }
 
-describe('自定义提醒期次物化', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    prisma.customReminderOccurrence.createMany.mockResolvedValue({ count: 1 });
-    prisma.customReminderOccurrence.deleteMany.mockResolvedValue({ count: 1 });
-    prisma.customReminderOccurrence.findMany.mockResolvedValue([]);
-    prisma.customReminderOccurrence.updateMany.mockResolvedValue({ count: 1 });
+describe('按规则准备真实期次', () => {
+  it('24 日已备好 27 日的预览，最早办理日仍为 26 日', async () => {
+    const { tx, occurrences } = fixture();
+    await prepareReminderOccurrences(tx, rule(), day);
+    expect(occurrences.createMany.mock.calls[0][0].data).toEqual([expect.objectContaining({
+      reminderId: 12, targetDate: target, availableDate: addDays(day, 2), amount: 3000,
+    })]);
   });
 
-  it('到最早提醒日才生成固定账单，并复制固定金额', async () => {
-    prisma.customReminder.findMany.mockResolvedValue([reminder()]);
-
-    await materializeCustomReminderOccurrences(fromYmd('2026-08-08'));
-
-    expect(prisma.customReminderOccurrence.createMany).toHaveBeenCalledWith({
-      data: [expect.objectContaining({
-        reminderId: 1,
-        targetDate: fromYmd('2026-08-15'),
-        availableDate: fromYmd('2026-08-08'),
-        amount: 5000,
-        suspended: false,
-      })],
-      skipDuplicates: true,
-    });
+  it('最长提前天数超过三十天时，覆盖今天已经生效的期次', async () => {
+    const { tx, occurrences } = fixture();
+    await prepareReminderOccurrences(tx, rule({ daysBefore: [45], specificDate: addDays(day, 45) }), day);
+    expect(occurrences.createMany.mock.calls[0][0].data[0].availableDate).toEqual(day);
   });
 
-  it('动态账单生成时金额为空', async () => {
-    prisma.customReminder.findMany.mockResolvedValue([reminder({ businessType: 'dynamic_bill', fixedAmount: null })]);
-    await materializeCustomReminderOccurrences(fromYmd('2026-08-08'));
-    expect(prisma.customReminderOccurrence.createMany.mock.calls[0][0].data[0].amount).toBeNull();
+  it.each(['open', 'paid', 'completed'])('补齐时跳过已存在的 %s 记录，不重建编号', async status => {
+    const { tx, occurrences } = fixture([{ id: 7, targetDate: target, status }]);
+    await prepareReminderOccurrences(tx, rule(), day);
+    expect(occurrences.createMany).not.toHaveBeenCalled();
+    expect(occurrences.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('同步只删除未处理期次，停用隐藏模式重建为隐藏', async () => {
-    const disabled = reminder({
-      enabled: false,
-      disabledAt: fromYmd('2026-08-08'),
-      hideOpenWhenDisabled: true,
-    });
-    prisma.customReminder.findUnique.mockResolvedValue(disabled);
-    prisma.customReminder.findMany.mockResolvedValue([disabled]);
-
-    await syncOpenCustomReminderOccurrences(1, fromYmd('2026-08-20'));
-
-    expect(prisma.customReminderOccurrence.deleteMany).toHaveBeenCalledWith({
-      where: { reminderId: 1, status: 'open' },
-    });
-    expect(prisma.customReminderOccurrence.createMany.mock.calls[0][0].data[0].suspended).toBe(true);
+  it('停用时清除未生效的预览，只保留当时已生效的未处理项', async () => {
+    const { tx, occurrences } = fixture();
+    await prepareReminderOccurrences(tx, rule({ enabled: false, disabledAt: day, hideOpenWhenDisabled: true,
+      type: 'daily', specificDate: null, daysBefore: [0] }), day, true);
+    expect(occurrences.createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({ targetDate: day, suspended: true }),
+    ]);
   });
 
-  it('同一目标日期的动态账单恢复未还后，编辑提醒仍保留已填写金额', async () => {
-    const dynamic = reminder({ businessType: 'dynamic_bill', fixedAmount: null });
-    prisma.customReminder.findUnique.mockResolvedValue(dynamic);
-    prisma.customReminder.findMany.mockResolvedValue([dynamic]);
-    prisma.customReminderOccurrence.findMany.mockResolvedValue([{
-      targetDate: fromYmd('2026-08-15'),
-      businessType: 'dynamic_bill',
-      amount: 88.6,
-    }]);
-
-    await syncOpenCustomReminderOccurrences(1, fromYmd('2026-08-08'));
-
-    expect(prisma.customReminderOccurrence.updateMany).toHaveBeenCalledWith({
-      where: { reminderId: 1, targetDate: fromYmd('2026-08-15'), status: 'open' },
-      data: { amount: 88.6 },
-    });
+  it('编辑动态账单时保留同日期的原编号和已填写金额', async () => {
+    const { tx, occurrences } = fixture([{ id: 42, status: 'open', targetDate: target, businessType: 'dynamic_bill', amount: 88.6 }]);
+    await prepareReminderOccurrences(tx, rule({ businessType: 'dynamic_bill' }), day, true);
+    expect(occurrences.createMany.mock.calls[0][0].data[0]).toMatchObject({ id: 42, amount: 88.6 });
   });
 });

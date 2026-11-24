@@ -15,7 +15,7 @@ import {
   serializeAnnualFeeNoticeCursor,
 } from '../modules/bills/annual-fee-notice';
 import { buildBillsByCard, collectUpcoming, type CardLike } from '../modules/reminders/reminder.engine';
-import { materializeCustomReminderOccurrences, occurrenceToView } from '../modules/reminders/custom-occurrences';
+import { occurrenceToView } from '../modules/reminders/custom-occurrences';
 
 const router = Router();
 router.use(requireAuth);
@@ -28,7 +28,6 @@ router.get(
   '/summary',
   asyncHandler(async (_req, res) => {
     const now = today();
-    await materializeCustomReminderOccurrences(now);
     const { year, month } = monthParts(now);
     const period = `${year}-${String(month).padStart(2, '0')}`;
 
@@ -98,7 +97,7 @@ router.get(
       .filter((row) => row.paidStatus !== 'paid');
     const unpaidCustomBills = customOccurrenceRows.filter((row) =>
       (row.businessType === 'fixed_bill' || row.businessType === 'dynamic_bill')
-      && row.status !== 'paid',
+      && row.availableDate <= now && row.status !== 'paid',
     );
     const byCurrency = new Map<string, { unpaidCount: number; unpaidTotal: number; annualFeeTotal: number }>();
     let unknownAmountCount = 0;
@@ -149,17 +148,13 @@ router.get(
 
     // 即将到期视图（14 天，合并账单按关联分桶）
     const billsByCard = buildBillsByCard(billRows);
+    const enabledRules = new Set(customs.filter(rule => rule.enabled).map(rule => rule.id));
     const upcoming = collectUpcoming(
       cards.map((c) => ({ ...c, remindDaysBefore: (c.remindDaysBefore as number[]) ?? [3, 1, 0] }) as CardLike),
       billsByCard,
-      customs.map((r) => ({
-        ...r,
-        daysBefore: (r.daysBefore as number[]) ?? [],
-        fixedAmount: r.fixedAmount == null ? null : Number(r.fixedAmount),
-      })),
+      customOccurrenceRows.filter(row => row.reminderId != null && enabledRules.has(row.reminderId)).map(occurrenceToView),
       now,
       14,
-      customOccurrenceRows.map(occurrenceToView),
     );
 
     res.json({

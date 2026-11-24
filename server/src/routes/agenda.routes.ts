@@ -1,12 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { today } from '../lib/dates';
+import { addDays, today } from '../lib/dates';
 import { asyncHandler } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { loadLedgerData } from '../modules/bills/ledger-data';
-import { materializeCustomReminderOccurrences, occurrenceToView } from '../modules/reminders/custom-occurrences';
-import { buildBillsByCard, collectTodayEvents, collectUpcoming, type CustomReminderLike } from '../modules/reminders/reminder.engine';
+import { occurrenceToView } from '../modules/reminders/custom-occurrences';
+import { buildBillsByCard, collectTodayEvents, collectUpcoming } from '../modules/reminders/reminder.engine';
 import {
   billItem, cardBillView, groupAgendaHistory, occurrenceItem, summarizeAgenda, todayItems, upcomingItems,
 } from '../modules/bills/agenda';
@@ -31,17 +31,18 @@ router.get('/', asyncHandler(async (req, res) => {
   const input = querySchema.parse(req.query);
   const now = today();
   const includeCustom = input.cardId == null && input.cardIds == null && !input.bank;
-  if (includeCustom) await materializeCustomReminderOccurrences(now);
-  const [snapshot, occurrences, reminders, events] = await Promise.all([
+  const occurrenceScope = input.view === 'upcoming'
+    ? { reminder: { enabled: true }, targetDate: { gte: now, lte: addDays(now, 30) } }
+    : { availableDate: { lte: now } };
+  const [snapshot, occurrences, events] = await Promise.all([
     loadLedgerData(input, now),
-    includeCustom ? prisma.customReminderOccurrence.findMany({ where: { suspended: false } }) : Promise.resolve([]),
-    input.view === 'upcoming' && includeCustom ? prisma.customReminder.findMany() : Promise.resolve([]),
+    includeCustom ? prisma.customReminderOccurrence.findMany({ where: { suspended: false, ...occurrenceScope } }) : Promise.resolve([]),
     input.view === 'today' ? collectTodayEvents() : Promise.resolve(null),
   ]);
   const base = [
     ...snapshot.rows.map((row) => billItem(cardBillView(row), row.id == null
       ? [row.cardId] : snapshot.billById.get(row.id)?.linkedCardIds ?? [row.cardId])),
-    ...occurrences.map((row) => occurrenceItem(row, now)),
+    ...occurrences.filter(row => row.availableDate <= now).map(row => occurrenceItem(row, now)),
   ];
   let items = base;
   if (input.view === 'open') items = base.filter((item) => !item.completed && item.action !== 'none');
@@ -54,9 +55,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const owner = new Map(snapshot.allCards.map((card) => [card.id, card]));
     items = upcomingItems(base, collectUpcoming(
       reminderCards, buildBillsByCard(snapshot.bills.filter((bill) => !owner.get(bill.cardId)?.hidden)),
-      reminders.map((reminder) => ({ ...reminder, daysBefore: (reminder.daysBefore as number[]) ?? [],
-        fixedAmount: reminder.fixedAmount == null ? null : Number(reminder.fixedAmount) })) as CustomReminderLike[],
-      now, 30, occurrences.map(occurrenceToView),
+      occurrences.map(occurrenceToView), now, 30,
     ));
   }
   const cardById = new Map(snapshot.allCards.map((card) => [card.id, card]));

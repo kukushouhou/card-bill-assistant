@@ -15,7 +15,6 @@ import {
   collectTodayEvents,
   computeCycle,
   type CardLike,
-  type CustomReminderLike,
 } from '../src/modules/reminders/reminder.engine';
 import { fromYmd, today } from '../src/lib/dates';
 
@@ -34,24 +33,10 @@ function makeCard(overrides: Partial<CardLike> = {}): CardLike {
   };
 }
 
-function makeCustomReminder(overrides: Partial<CustomReminderLike> = {}): CustomReminderLike {
-  return {
-    id: 1,
-    name: '房租',
-    businessType: 'general',
-    type: 'monthly',
-    interval: 1,
-    anchorDate: fromYmd('2026-08-01'),
-    dayOfWeek: null,
-    dayOfMonth: 10,
-    monthOfYear: null,
-    specificDate: null,
-    daysBefore: [3, 0],
-    fixedAmount: null,
-    note: '',
-    enabled: true,
-    ...overrides,
-  };
+function previewOccurrence(reminderId = 1) {
+  return { id: reminderId + 10, reminderId, name: '房租', businessType: 'fixed_bill',
+    targetDate: fromYmd('2026-08-10'), availableDate: fromYmd('2026-08-09'), daysBefore: [1],
+    note: null, amount: 3000, status: 'open', suspended: false, completedAt: null };
 }
 
 describe('computeCycle', () => {
@@ -504,19 +489,20 @@ describe('collectUpcoming', () => {
 
   it('自定义提醒混排', () => {
     const card = makeCard({ statementDay: 28, dueOffsetDays: 20 });
-    const customs = [makeCustomReminder()];
+    const customs = [previewOccurrence()];
     const items = collectUpcoming([card], new Map(), customs, fromYmd('2026-08-01'), 30);
     expect(items.some((i) => i.type === 'custom' && i.title === '房租')).toBe(true);
   });
 
+  it('预览不开放办理，到最早提醒日使用原期次编号', () => {
+    const row = previewOccurrence();
+    const upcoming = (day: string) => collectUpcoming([], new Map(), [row], fromYmd(day))[0];
+    expect(upcoming('2026-08-08')).toMatchObject({ amount: 3000, actionable: false, customOccurrenceId: null });
+    expect(upcoming('2026-08-09')).toMatchObject({ amount: 3000, actionable: true, customOccurrenceId: row.id });
+  });
+
   it('同名同日的自定义提醒仍提供唯一稳定键', () => {
-    const customs = [1, 2].map((id) => makeCustomReminder({
-      id,
-      name: '缴费',
-      type: 'once',
-      dayOfMonth: null,
-      specificDate: fromYmd('2026-08-10'),
-    }));
+    const customs = [1, 2].map(previewOccurrence);
     const items = collectUpcoming([], new Map(), customs, fromYmd('2026-08-01'), 30);
 
     expect(items).toHaveLength(2);

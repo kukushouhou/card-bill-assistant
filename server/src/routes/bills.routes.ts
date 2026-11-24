@@ -7,7 +7,6 @@ import { buildLedger, buildTrend, type LedgerBillInput, type LedgerCard } from '
 import { readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { computeCycle, type CardLike } from '../modules/reminders/reminder.engine';
 import { today } from '../lib/dates';
-import { materializeCustomReminderOccurrences } from '../modules/reminders/custom-occurrences';
 import { customBillTrendRows, customBillView, sortCombinedBillRows } from '../modules/bills/custom-bills';
 import { normalizeCurrency } from '../parsers/_util';
 
@@ -93,14 +92,13 @@ router.get(
     const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
     const includeCustom = cardId == null && !cardIds && !bank;
     const now = today();
-    if (includeCustom) await materializeCustomReminderOccurrences(now);
 
     const [scopeCards, allCards, customRows] = await Promise.all([
       loadScopeCards(cardId, bank, cardIds),
       prisma.card.findMany(),
       includeCustom
         ? prisma.customReminderOccurrence.findMany({
-            where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false },
+            where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false, availableDate: { lte: now } },
           })
         : Promise.resolve([]),
     ]);
@@ -173,9 +171,8 @@ router.get(
       : currencies[0] ?? 'CNY';
     const items = buildTrend(bills, months, today(), currency);
     if (cardId == null && !bank && currency === 'CNY') {
-      await materializeCustomReminderOccurrences();
       const customRows = await prisma.customReminderOccurrence.findMany({
-        where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false },
+        where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false, availableDate: { lte: today() } },
       });
       const customByPeriod = new Map<string, { total: number; count: number }>();
       for (const row of customBillTrendRows(customRows)) {
@@ -380,14 +377,13 @@ router.get(
     const cardId = req.query.cardId ? Number(req.query.cardId) : undefined;
     const bank = req.query.bank ? String(req.query.bank) : undefined;
     if (cardId != null && !Number.isInteger(cardId)) throw new ApiError(400, '非法卡片 ID');
-    if (cardId == null && !bank) await materializeCustomReminderOccurrences();
 
     const scopeCards = await loadScopeCards(cardId, bank);
     const bills = await loadScopeBills(scopeCards.map((c) => c.id));
     const real = bills.filter((b) => b.amount != null);
     const customRows = cardId == null && !bank
       ? await prisma.customReminderOccurrence.findMany({
-          where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false },
+          where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false, availableDate: { lte: today() } },
         })
       : [];
     const byCurrency = new Map<string, { totalAmount: number; unpaidCount: number; unpaidTotal: number }>();
