@@ -67,4 +67,4 @@ jobs:
       - name: Build production image
         run: docker build --pull --tag card-bill-assistant:ci .
       - name: Verify bundled web application path
-        run: docker run --rm --entrypoint sh card-bill-assistant:ci -c 'test -n "$WEB_DIST_DIR" && test -f "$WEB_DIST_DIR/index.html"'
+        run: docker run --rm --entrypoint sh card-bill-assistant:ci -c 'test -n "$WEB_DIST_DIR" && test -f "$WEB_DIST_DIR/index.html" && ls /app/node_modules/@prisma/engines/schema-engine-* >/dev/null'

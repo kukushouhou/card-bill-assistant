@@ -54,5 +54,10 @@
     "prisma": {
       "mysql2": "3.23.1"
     }
+  },
+  "allowScripts": {
+    "@prisma/engines": true,
+    "prisma": true,
+    "esbuild": true
   }
 }
