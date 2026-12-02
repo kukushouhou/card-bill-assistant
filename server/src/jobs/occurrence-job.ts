@@ -16,18 +16,28 @@ function nextRetry(time: number, day: Date): number {
   return Math.min(day.getTime() + (Math.floor(elapsed / 60) + 1) * 60 * minute, addDays(day, 1).getTime());
 }
 
-/** 启动、升级恢复及十分钟检查共用；跨零点结束时只登记实际处理的业务日。 */
-export function runOccurrenceJob(now = new Date()): Promise<void> {
+/** 启动、升级恢复、十分钟检查及每日推送前兜底共用；跨零点结束时只登记实际处理的业务日。 */
+export async function runOccurrenceJob(now = new Date(), options?: { force?: boolean }): Promise<void> {
   if (isUpgradeBusinessBlocked()) {
     retryAt = 0;
-    return Promise.resolve();
+    return;
   }
-  if (running) return running;
+  while (running) {
+    await running;
+    if (isUpgradeBusinessBlocked()) {
+      retryAt = 0;
+      return;
+    }
+  }
   const date = ymd(now);
-  if (successDay === date || now.getTime() < retryAt) return Promise.resolve();
+  if (options?.force && successDay !== date) {
+    retryAt = 0;
+  }
+  if (successDay === date || now.getTime() < retryAt) return;
   const day = shanghaiMidnight(now);
-  running = (async () => {
+  const tracked: Promise<void> = (async () => {
     if (successDay === undefined) {
+      if (!prisma?.appSetting?.findMany) return;
       const settings = await prisma.appSetting.findMany({
         where: { key: { in: ['installedAt', SUCCESS_DAY_KEY] } }, select: { key: true, value: true },
       });
@@ -44,8 +54,13 @@ export function runOccurrenceJob(now = new Date()): Promise<void> {
   })().catch(error => {
     retryAt = nextRetry(Math.max(Date.now(), now.getTime()), day);
     console.error(`[reminders] ${date} 期次未补齐，下次重试 ${new Date(retryAt).toISOString()}`, error);
-  }).finally(() => { running = null; });
-  return running;
+  }).finally(() => {
+    if (running === tracked) running = null;
+  });
+  running = tracked;
+  await tracked;
 }
 
-export async function waitForOccurrenceJob(): Promise<void> { await running; }
+export async function waitForOccurrenceJob(): Promise<void> {
+  while (running) await running;
+}

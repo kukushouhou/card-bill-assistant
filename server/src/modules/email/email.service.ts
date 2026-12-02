@@ -1,3 +1,6 @@
+// 解析链安全边界：imapflow / mailparser / unpdf（pdf.js）是全项目唯一持续接触公网
+// 不可信输入（银行邮件原文与 PDF 附件）的依赖，PDF 解析器历史上出现过 RCE。
+// 网络再可信这段输入也来自外部，升级依赖时这三个须优先跟进安全更新。
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Attachment } from 'mailparser';
@@ -25,11 +28,17 @@ export interface EmailAccountParams {
   authPassword: string;
 }
 
+export type ResyncScope = '1m' | '3m' | 'all';
+
 const syncingAccounts = new Set<number>();
+
+export function isAccountSyncing(accountId: number): boolean {
+  return syncingAccounts.has(accountId) || historySyncStates.get(accountId)?.running === true;
+}
 
 /** 供历史升级任务复用同一邮箱并发边界；返回释放函数。 */
 export function acquireEmailAccountLock(accountId: number): () => void {
-  if (syncingAccounts.has(accountId)) throw new ApiError(409, '该邮箱正在同步中，请稍后');
+  if (isAccountSyncing(accountId)) throw new ApiError(409, '该邮箱正在同步中，请稍后');
   syncingAccounts.add(accountId);
   return () => syncingAccounts.delete(accountId);
 }
@@ -63,11 +72,73 @@ interface EnvelopeInfo {
   date: Date;
 }
 
-async function recordMailSourceLimit(accountId: number, env: EnvelopeInfo, error: MailSourceLimitError): Promise<void> {
-  await prisma.mailLog.create({ data: {
-    accountId, uid: env.uid, messageId: env.messageId?.slice(0, 255), fromAddress: env.from.slice(0, 255),
-    subject: env.subject.slice(0, 512), mailDate: env.date, status: 'error', error: error.message,
-  } });
+/** imapflow 2 将信头日期放宽为 string | Date；旧邮件仍可能出现非法值，统一清洗为有效 Date */
+function normalizeEnvelopeDate(raw: unknown): Date {
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw;
+  if (typeof raw === 'string' || typeof raw === 'number') {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+}
+
+async function saveMailLog(
+  data: {
+    accountId: number;
+    uid: number;
+    messageId?: string | null;
+    fromAddress: string;
+    subject: string;
+    mailDate: Date;
+    status: string;
+    parserId?: string | null;
+    error?: string | null;
+  },
+  upsert = false,
+  options?: { keepDailyTransactions?: boolean },
+) {
+  if (!upsert) {
+    return prisma.mailLog.create({ data });
+  }
+  const saved = await prisma.mailLog.upsert({
+    where: { accountId_uid: { accountId: data.accountId, uid: data.uid } },
+    create: data,
+    update: {
+      messageId: data.messageId ?? null,
+      fromAddress: data.fromAddress,
+      subject: data.subject,
+      mailDate: data.mailDate,
+      status: data.status,
+      parserId: data.parserId ?? null,
+      error: data.error ?? null,
+      processedAt: new Date(),
+    },
+  });
+  if (data.status !== 'matched' && !options?.keepDailyTransactions && saved?.id != null) {
+    await prisma.billTransaction?.deleteMany?.({ where: { dailyMailLogId: saved.id, billId: null } });
+  }
+  return saved;
+}
+
+async function recordMailSourceLimit(
+  accountId: number,
+  env: EnvelopeInfo,
+  error: MailSourceLimitError,
+  upsert = false,
+): Promise<void> {
+  await saveMailLog(
+    {
+      accountId,
+      uid: env.uid,
+      messageId: env.messageId?.slice(0, 255),
+      fromAddress: env.from.slice(0, 255),
+      subject: env.subject.slice(0, 512),
+      mailDate: env.date,
+      status: 'error',
+      error: error.message,
+    },
+    upsert,
+  );
 }
 
 async function fetchEnvelopes(client: ImapFlow, uids: number[]): Promise<EnvelopeInfo[]> {
@@ -75,24 +146,13 @@ async function fetchEnvelopes(client: ImapFlow, uids: number[]): Promise<Envelop
   const messages = await client.fetchAll(uids, { uid: true, envelope: true }, { uid: true });
   return messages
     .filter((m) => m.uid != null && m.envelope)
-    .map((m) => {
-      // 旧邮件信头日期可能是字符串/非法 Date（Prisma 拒收），统一清洗为有效 Date
-      const raw = m.envelope!.date as unknown;
-      let date = new Date();
-      if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-        date = raw;
-      } else if (typeof raw === 'string' || typeof raw === 'number') {
-        const parsed = new Date(raw);
-        if (!Number.isNaN(parsed.getTime())) date = parsed;
-      }
-      return {
-        uid: m.uid as number,
-        messageId: m.envelope!.messageId || null,
-        from: (m.envelope!.from || []).map((a) => a.address || '').join(', '),
-        subject: m.envelope!.subject || '(无标题)',
-        date,
-      };
-    });
+    .map((m) => ({
+      uid: m.uid as number,
+      messageId: m.envelope!.messageId || null,
+      from: (m.envelope!.from || []).map((a) => a.address || '').join(', '),
+      subject: m.envelope!.subject || '(无标题)',
+      date: normalizeEnvelopeDate(m.envelope!.date),
+    }));
 }
 
 async function fetchMailContext(client: ImapFlow, uid: number, env: EnvelopeInfo): Promise<MailContext> {
@@ -179,20 +239,35 @@ async function reprocessCurrentCycleDailyLogs(
   client: ImapFlow,
   accountId: number,
   statementDate: Date | null,
-): Promise<{ matchedUids: number[]; errors: number }> {
-  if (!statementDate) return { matchedUids: [], errors: 0 };
+  options?: { includeMatched?: boolean; minNewUid?: number },
+): Promise<{
+  matchedUids: number[];
+  errorUids: number[];
+  demotedMatchedUids: number[];
+  failedMatchedUids: number[];
+  errors: number;
+}> {
+  if (!statementDate && !options?.minNewUid) {
+    return { matchedUids: [], errorUids: [], demotedMatchedUids: [], failedMatchedUids: [], errors: 0 };
+  }
   const logs = await prisma.mailLog.findMany({
     where: {
       accountId,
-      status: 'unmatched',
       subject: '每日信用管家',
-      mailDate: { gt: statementDate },
+      ...(statementDate ? { mailDate: { gt: statementDate } } : { uid: { gt: options!.minNewUid! } }),
+      ...(options?.includeMatched
+        ? { status: { in: ['unmatched', 'matched'] } }
+        : { status: 'unmatched', parserId: null }),
     },
     orderBy: { uid: 'asc' },
   });
   const matchedUids: number[] = [];
+  const errorUids: number[] = [];
+  const demotedMatchedUids: number[] = [];
+  const failedMatchedUids: number[] = [];
   let errors = 0;
   for (const log of logs) {
+    const wasMatched = log.status === 'matched';
     const env: EnvelopeInfo = {
       uid: log.uid,
       messageId: log.messageId,
@@ -207,6 +282,9 @@ async function reprocessCurrentCycleDailyLogs(
       const result = tryParse(mail);
       if (!result.matched || result.currentCycleTransactions.length === 0) {
         errors++;
+        if (wasMatched) failedMatchedUids.push(log.uid);
+        else errorUids.push(log.uid);
+        await prisma.billTransaction?.deleteMany?.({ where: { dailyMailLogId: log.id, billId: null } });
         await prisma.mailLog.update({
           where: { id: log.id },
           data: {
@@ -218,14 +296,25 @@ async function reprocessCurrentCycleDailyLogs(
         continue;
       }
       const created = await applyCurrentCycleTransactions(log.id, result.currentCycleTransactions, statementDate);
-      if (created === 0) continue;
+      if (created === 0) {
+        // 账单日清晨送达但交易时间落入已结账期的日度邮件：写入 parserId 防止后续定时同步反复拉取正文
+        if (wasMatched) demotedMatchedUids.push(log.uid);
+        await prisma.mailLog.update({
+          where: { id: log.id },
+          data: { status: 'unmatched', parserId: result.parserId, error: null },
+        });
+        continue;
+      }
       await prisma.mailLog.update({
         where: { id: log.id },
         data: { status: 'matched', parserId: result.parserId, error: null },
       });
-      matchedUids.push(log.uid);
+      if (!wasMatched) matchedUids.push(log.uid);
     } catch (error) {
       errors++;
+      if (wasMatched) failedMatchedUids.push(log.uid);
+      else errorUids.push(log.uid);
+      await prisma.billTransaction?.deleteMany?.({ where: { dailyMailLogId: log.id, billId: null } });
       await prisma.mailLog.update({
         where: { id: log.id },
         data: {
@@ -236,7 +325,7 @@ async function reprocessCurrentCycleDailyLogs(
       });
     }
   }
-  return { matchedUids, errors };
+  return { matchedUids, errorUids, demotedMatchedUids, failedMatchedUids, errors };
 }
 
 /**
@@ -342,16 +431,21 @@ export function extractAttachmentHtmlText(attachments: Attachment[]): string | u
   return chunks.length ? chunks.join('\n') : undefined;
 }
 
-/** 手动/定时同步一个邮箱账户 */
-export async function syncAccount(accountId: number): Promise<{
+/** 手动/定时同步一个邮箱账户（可选指定回看天数与强制重解析） */
+export async function syncAccount(
+  accountId: number,
+  options?: { sinceDays?: number; forceReparse?: boolean },
+): Promise<{
   synced: number;
   matched: number;
   unmatched: number;
   image: number;
   errors: number;
 }> {
-  if (syncingAccounts.has(accountId)) throw new ApiError(409, '该邮箱正在同步中，请稍后');
+  if (isAccountSyncing(accountId)) throw new ApiError(409, '该邮箱正在同步中，请稍后');
   syncingAccounts.add(accountId);
+  const forceReparse = Boolean(options?.forceReparse);
+  const sinceDays = options?.sinceDays;
   try {
     const account = await prisma.emailAccount.findUnique({ where: { id: accountId } });
     if (!account) throw new ApiError(404, '邮箱账户不存在');
@@ -364,12 +458,16 @@ export async function syncAccount(accountId: number): Promise<{
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      // 增量：uid > lastUid；首次：近 N 天
-      const searched: number[] | false =
-        account.lastUid > 0
-          ? await client.search({ uid: `${account.lastUid + 1}:*` }, { uid: true })
-          : await client.search({ since: new Date(Date.now() - account.syncDaysBack * 86_400_000) }, { uid: true });
-      const uids = (searched || []).filter((u) => u > account.lastUid).sort((a, b) => a - b);
+      // 指定天数重同步：按 sinceDays 搜索；常规增量：uid > lastUid；首次：近 N 天
+      const searched: number[] | false | undefined =
+        sinceDays != null
+          ? await client.search({ since: new Date(Date.now() - sinceDays * 86_400_000) }, { uid: true })
+          : account.lastUid > 0
+            ? await client.search({ uid: `${account.lastUid + 1}:*` }, { uid: true })
+            : await client.search({ since: new Date(Date.now() - account.syncDaysBack * 86_400_000) }, { uid: true });
+      const uids = (searched || [])
+        .filter((u) => (sinceDays != null ? u >= 1 : u > account.lastUid))
+        .sort((a, b) => a - b);
 
       const envelopes = await fetchEnvelopes(client, uids);
       const mailCache = new Map<number, MailContext>();
@@ -381,6 +479,7 @@ export async function syncAccount(accountId: number): Promise<{
         currentCmbStatementDate,
       );
       let newLastUid = account.lastUid;
+      const dailyUidsThisRun = new Set<number>();
 
       for (const env of envelopes) {
         summary.synced++;
@@ -389,13 +488,13 @@ export async function syncAccount(accountId: number): Promise<{
           const existed = await prisma.mailLog.findUnique({
             where: { accountId_uid: { accountId, uid: env.uid } },
           });
-          if (existed) continue;
+          if (!forceReparse && existed) continue;
 
           // 营销黑名单：记未匹配，不拉正文、不解析、不计错误
           if (isBlacklisted(env.from)) {
             summary.unmatched++;
-            await prisma.mailLog.create({
-              data: {
+            await saveMailLog(
+              {
                 accountId,
                 uid: env.uid,
                 messageId: env.messageId?.slice(0, 255),
@@ -404,15 +503,16 @@ export async function syncAccount(accountId: number): Promise<{
                 mailDate: env.date,
                 status: 'unmatched',
               },
-            });
+              forceReparse,
+            );
             continue;
           }
 
           const match = matchParser(env.from, env.subject);
           if (!match) {
             summary.unmatched++;
-            await prisma.mailLog.create({
-              data: {
+            await saveMailLog(
+              {
                 accountId,
                 uid: env.uid,
                 messageId: env.messageId?.slice(0, 255),
@@ -421,21 +521,29 @@ export async function syncAccount(accountId: number): Promise<{
                 mailDate: env.date,
                 status: 'unmatched',
               },
-            });
+              forceReparse,
+            );
             continue;
           }
 
           // 日度邮件只处理当前账期。首次回看且还没有正式账单时不猜历史边界。
           if (isCurrentCycleParser(match.parser)) {
-            if (!shouldFetchCurrentCycleMail({
+            if (existed?.status === 'matched') {
+              // 已结账期的历史日度邮件保留原 matched 状态与归并后的明细，不降级覆盖
+              if (currentCmbStatementDate && env.date <= currentCmbStatementDate) {
+                summary.matched++;
+                continue;
+              }
+            } else if (!shouldFetchCurrentCycleMail({
               history: false,
-              lastUid: account.lastUid,
+              lastUid: sinceDays != null && env.uid <= account.lastUid ? 0 : account.lastUid,
               statementDate: currentCmbStatementDate,
               mailDate: env.date,
             })) {
               summary.unmatched++;
-              await prisma.mailLog.create({
-                data: {
+              dailyUidsThisRun.add(env.uid);
+              await saveMailLog(
+                {
                   accountId,
                   uid: env.uid,
                   messageId: env.messageId?.slice(0, 255),
@@ -444,7 +552,9 @@ export async function syncAccount(accountId: number): Promise<{
                   mailDate: env.date,
                   status: 'unmatched',
                 },
-              });
+                forceReparse,
+                { keepDailyTransactions: true },
+              );
               continue;
             }
           }
@@ -455,9 +565,9 @@ export async function syncAccount(accountId: number): Promise<{
           const hasParsedContent = result.matched
             && (result.bills.length > 0 || result.currentCycleTransactions.length > 0);
           if (hasParsedContent && result.matched) {
-            // 先建 MailLog 再落账单：Bill.mailLogId 需关联源邮件（查看明细时实时拉取）
-            const mailLog = await prisma.mailLog.create({
-              data: {
+            // 先建/更新 MailLog 再落账单：Bill.mailLogId 需关联源邮件（查看明细时实时拉取）
+            const mailLog = await saveMailLog(
+              {
                 accountId,
                 uid: env.uid,
                 messageId: env.messageId?.slice(0, 255),
@@ -467,37 +577,50 @@ export async function syncAccount(accountId: number): Promise<{
                 status: 'matched',
                 parserId: result.parserId,
               },
-            });
-            if (result.bills.length > 0) {
-              await applyParsedBills(mailLog.id, result.parserId, result.bills);
-              const latest = result.bills.reduce<Date | null>(
-                (max, bill) => (!max || bill.statementDate > max ? bill.statementDate : max),
-                currentCmbStatementDate,
-              );
-              if (result.bills.some((bill) => bill.bankName === '招商银行')) currentCmbStatementDate = latest;
-              summary.matched++;
-            } else {
-              const created = await applyCurrentCycleTransactions(
-                mailLog.id,
-                result.currentCycleTransactions,
-                currentCmbStatementDate,
-              );
-              if (created > 0) {
+              forceReparse,
+            );
+            try {
+              if (result.bills.length > 0) {
+                await applyParsedBills(mailLog.id, result.parserId, result.bills);
+                const latest = result.bills.reduce<Date | null>(
+                  (max, bill) => (!max || bill.statementDate > max ? bill.statementDate : max),
+                  currentCmbStatementDate,
+                );
+                if (result.bills.some((bill) => bill.bankName === '招商银行')) currentCmbStatementDate = latest;
                 summary.matched++;
               } else {
-                summary.unmatched++;
-                await prisma.mailLog.update({
-                  where: { id: mailLog.id },
-                  data: { status: 'unmatched', parserId: null },
-                });
+                const created = await applyCurrentCycleTransactions(
+                  mailLog.id,
+                  result.currentCycleTransactions,
+                  currentCmbStatementDate,
+                );
+                if (created > 0) {
+                  summary.matched++;
+                } else {
+                  summary.unmatched++;
+                  await prisma.mailLog.update?.({
+                    where: { id: mailLog.id },
+                    data: { status: 'unmatched', parserId: result.parserId, error: null },
+                  });
+                }
               }
+            } catch (applyErr) {
+              await prisma.mailLog.update?.({
+                where: { id: mailLog.id },
+                data: {
+                  status: 'error',
+                  parserId: result.parserId,
+                  error: (applyErr instanceof Error ? applyErr.message : String(applyErr)).slice(0, 512),
+                },
+              })?.catch(() => undefined);
+              throw applyErr;
             }
           } else {
             // 图片账单：正文/附件均无文本、金额全在图片里（如招行 2016-2021），不算错误
             if (isImageOnlyMail(mail)) {
               summary.image++;
-              await prisma.mailLog.create({
-                data: {
+              await saveMailLog(
+                {
                   accountId,
                   uid: env.uid,
                   messageId: env.messageId?.slice(0, 255),
@@ -507,14 +630,15 @@ export async function syncAccount(accountId: number): Promise<{
                   status: 'image',
                   parserId: result.matched ? result.parserId : match.parser.id,
                 },
-              });
+                forceReparse,
+              );
               continue;
             }
             // 借记卡综合对账单（如工行 2018-2019 个人综合对账单）：无信用卡账单可产出，记未匹配、不写 parserId、不计错误
             if (isDebitOnlyStatement(mail)) {
               summary.unmatched++;
-              await prisma.mailLog.create({
-                data: {
+              await saveMailLog(
+                {
                   accountId,
                   uid: env.uid,
                   messageId: env.messageId?.slice(0, 255),
@@ -523,13 +647,14 @@ export async function syncAccount(accountId: number): Promise<{
                   mailDate: env.date,
                   status: 'unmatched',
                 },
-              });
+                forceReparse,
+              );
               continue;
             }
             summary.errors++;
             const error = result.matched ? result.error || '解析返回空' : '解析器未命中';
-            await prisma.mailLog.create({
-              data: {
+            await saveMailLog(
+              {
                 accountId,
                 uid: env.uid,
                 messageId: env.messageId?.slice(0, 255),
@@ -540,11 +665,12 @@ export async function syncAccount(accountId: number): Promise<{
                 parserId: result.matched ? result.parserId : match.parser.id,
                 error: error.slice(0, 512),
               },
-            });
+              forceReparse,
+            );
           }
         } catch (err) {
           summary.errors++;
-          if (err instanceof MailSourceLimitError) await recordMailSourceLimit(accountId, env, err);
+          if (err instanceof MailSourceLimitError) await recordMailSourceLimit(accountId, env, err, forceReparse);
           console.error(`[email] 处理邮件失败 uid=${env.uid}:`, err);
         }
       }
@@ -553,6 +679,10 @@ export async function syncAccount(accountId: number): Promise<{
       const repaired = await reprocessCurrentCycleDailyLogs(client, accountId, currentCmbStatementDate);
       summary.matched += repaired.matchedUids.length;
       summary.errors += repaired.errors;
+      const reclassifiedThisRun =
+        repaired.matchedUids.filter((uid) => dailyUidsThisRun.has(uid)).length +
+        repaired.errorUids.filter((uid) => dailyUidsThisRun.has(uid)).length;
+      summary.unmatched = Math.max(0, summary.unmatched - reclassifiedThisRun);
 
       await prisma.emailAccount.update({
         where: { id: accountId },
@@ -706,7 +836,7 @@ async function fetchMailBodyFromClient(client: ImapFlow, uid: number): Promise<M
     uid,
     from: (msg.envelope.from || []).map((a) => `${a.name || ''} <${a.address || ''}>`.trim()).join(', '),
     subject: msg.envelope.subject || '(无标题)',
-    date: (msg.envelope.date || new Date()).toISOString(),
+    date: normalizeEnvelopeDate(msg.envelope.date).toISOString(),
     text: parsed.text || null,
     html: typeof parsed.html === 'string' ? parsed.html : null,
     pdfText: pdfContent.text ?? null,
@@ -769,13 +899,15 @@ export async function fetchMailBody(accountId: number, uid: number): Promise<Mai
   }
 }
 
-/** 重新同步：清除该账户同步日志并重置 lastUid，重新拉取近 N 天邮件（账单 upsert 幂等，无数据风险） */
-export async function resyncAccount(accountId: number) {
-  const account = await prisma.emailAccount.findUnique({ where: { id: accountId } });
-  if (!account) throw new ApiError(404, '邮箱账户不存在');
-  await prisma.mailLog.deleteMany({ where: { accountId } });
-  await prisma.emailAccount.update({ where: { id: accountId }, data: { lastUid: 0 } });
-  return syncAccount(accountId);
+/** 重新同步：按用户所选范围（近 1 个月 / 近 3 个月 / 全部邮件）原地重新解析更新记录，不清空已有同步日志 */
+export async function resyncAccount(accountId: number, scope: ResyncScope = '3m') {
+  if (scope === 'all') {
+    const history = await startHistorySync(accountId, { forceReparse: true });
+    return { mode: 'history' as const, scope, history };
+  }
+  const sinceDays = scope === '1m' ? 30 : 90;
+  const summary = await syncAccount(accountId, { sinceDays, forceReparse: true });
+  return { mode: 'sync' as const, scope, ...summary };
 }
 
 // ===== 历史拉取：全量拉取邮箱全部历史邮件（不限时间），后台任务 + 进度轮询 =====
@@ -816,35 +948,46 @@ export function getHistorySyncState(accountId: number): HistorySyncState {
   return { ...(historySyncStates.get(accountId) ?? initialHistoryState()) };
 }
 
-/** 启动历史拉取后台任务（立即返回，前端轮询进度） */
-export async function startHistorySync(accountId: number): Promise<HistorySyncState> {
-  if (syncingAccounts.has(accountId)) throw new ApiError(409, '该邮箱正在同步中，请稍后');
-  const account = await prisma.emailAccount.findUnique({ where: { id: accountId } });
-  if (!account) throw new ApiError(404, '邮箱账户不存在');
-  if (!account.enabled) throw new ApiError(400, '该邮箱账户已停用');
-  if ((historySyncStates.get(accountId)?.running) === true) {
-    throw new ApiError(409, '历史拉取正在进行中');
-  }
-
-  syncingAccounts.add(accountId);
-  const state: HistorySyncState = { ...initialHistoryState(), running: true, startedAt: new Date().toISOString() };
-  historySyncStates.set(accountId, state);
-
-  void runHistorySync(accountId)
-    .catch((err) => {
-      state.error = err instanceof Error ? err.message : String(err);
-    })
-    .finally(() => {
-      state.running = false;
-      state.finishedAt = new Date().toISOString();
-      syncingAccounts.delete(accountId);
-    });
-
-  return { ...state };
+export function clearHistorySyncState(accountId: number): void {
+  historySyncStates.delete(accountId);
 }
 
-/** 历史拉取主体：全量 UID → 过滤已处理 → 分批 envelope → 逐封走白名单解析流程 */
-async function runHistorySync(accountId: number): Promise<void> {
+/** 启动历史拉取后台任务（立即返回，前端轮询进度；可选 forceReparse 强制重解析已有记录） */
+export async function startHistorySync(
+  accountId: number,
+  options?: { forceReparse?: boolean },
+): Promise<HistorySyncState> {
+  if (isAccountSyncing(accountId)) throw new ApiError(409, '该邮箱正在同步中，请稍后');
+  syncingAccounts.add(accountId);
+  let launched = false;
+  try {
+    const account = await prisma.emailAccount.findUnique({ where: { id: accountId } });
+    if (!account) throw new ApiError(404, '邮箱账户不存在');
+    if (!account.enabled) throw new ApiError(400, '该邮箱账户已停用');
+
+    const forceReparse = Boolean(options?.forceReparse);
+    const state: HistorySyncState = { ...initialHistoryState(), running: true, startedAt: new Date().toISOString() };
+    historySyncStates.set(accountId, state);
+    launched = true;
+
+    void runHistorySync(accountId, forceReparse)
+      .catch((err) => {
+        state.error = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => {
+        state.running = false;
+        state.finishedAt = new Date().toISOString();
+        syncingAccounts.delete(accountId);
+      });
+
+    return { ...state };
+  } finally {
+    if (!launched) syncingAccounts.delete(accountId);
+  }
+}
+
+/** 历史拉取主体：全量 UID → 过滤已处理（或强制重解析原地更新）→ 分批 envelope → 逐封走白名单解析流程 */
+async function runHistorySync(accountId: number, forceReparse = false): Promise<void> {
   const state = historySyncStates.get(accountId);
   if (!state) throw new Error('历史拉取状态丢失');
   const account = await prisma.emailAccount.findUnique({ where: { id: accountId } });
@@ -856,10 +999,12 @@ async function runHistorySync(accountId: number): Promise<void> {
   const lock = await client.getMailboxLock('INBOX');
   try {
     const allUids = ((await client.search({ all: true }, { uid: true })) || []).sort((a, b) => a - b);
-    // 已有 MailLog 记录的邮件跳过（与增量同步去重口径一致）
-    const existing = await prisma.mailLog.findMany({ where: { accountId }, select: { uid: true } });
-    const seen = new Set(existing.map((m) => m.uid));
-    const uids = allUids.filter((u) => !seen.has(u));
+    const existing = await prisma.mailLog.findMany({
+      where: { accountId },
+      select: { uid: true, status: true },
+    });
+    const seenStatus = new Map(existing.map((m) => [m.uid, m.status]));
+    const uids = forceReparse ? allUids : allUids.filter((u) => !seenStatus.has(u));
     state.total = uids.length;
 
     let newLastUid = account.lastUid;
@@ -867,7 +1012,7 @@ async function runHistorySync(accountId: number): Promise<void> {
     const BATCH = 200;
     for (let i = 0; i < uids.length; i += BATCH) {
       const envelopes = await fetchEnvelopes(client, uids.slice(i, i + BATCH));
-      // 未命中白名单/黑名单的邮件攒批写入（大邮箱全量拉取时避免逐条 insert）
+      // 未命中白名单/黑名单的新邮件攒批写入（大邮箱全量拉取时避免逐条 insert）
       const skippedRows: Array<{
         accountId: number;
         uid: number;
@@ -877,6 +1022,33 @@ async function runHistorySync(accountId: number): Promise<void> {
         mailDate: Date;
         status: string;
       }> = [];
+      const recordUnmatched = async (env: EnvelopeInfo) => {
+        if (!seenStatus.has(env.uid)) {
+          skippedRows.push({
+            accountId,
+            uid: env.uid,
+            messageId: env.messageId?.slice(0, 255) ?? null,
+            fromAddress: env.from.slice(0, 255),
+            subject: env.subject.slice(0, 512),
+            mailDate: env.date,
+            status: 'unmatched',
+          });
+        } else if (seenStatus.get(env.uid) !== 'unmatched') {
+          await saveMailLog(
+            {
+              accountId,
+              uid: env.uid,
+              messageId: env.messageId?.slice(0, 255) ?? null,
+              fromAddress: env.from.slice(0, 255),
+              subject: env.subject.slice(0, 512),
+              mailDate: env.date,
+              status: 'unmatched',
+            },
+            true,
+          );
+        }
+      };
+
       for (const env of envelopes) {
         state.processed++;
         newLastUid = Math.max(newLastUid, env.uid);
@@ -884,59 +1056,39 @@ async function runHistorySync(accountId: number): Promise<void> {
           // 营销黑名单：记未匹配，不拉正文、不解析、不计错误
           if (isBlacklisted(env.from)) {
             state.unmatched++;
-            skippedRows.push({
-              accountId,
-              uid: env.uid,
-              messageId: env.messageId?.slice(0, 255) ?? null,
-              fromAddress: env.from.slice(0, 255),
-              subject: env.subject.slice(0, 512),
-              mailDate: env.date,
-              status: 'unmatched',
-            });
+            await recordUnmatched(env);
             continue;
           }
 
           const match = matchParser(env.from, env.subject);
           if (!match) {
             state.unmatched++;
-            skippedRows.push({
-              accountId,
-              uid: env.uid,
-              messageId: env.messageId?.slice(0, 255) ?? null,
-              fromAddress: env.from.slice(0, 255),
-              subject: env.subject.slice(0, 512),
-              mailDate: env.date,
-              status: 'unmatched',
-            });
+            await recordUnmatched(env);
             continue;
           }
 
-          // 历史拉取不读取日度邮件正文；正式账单全部落库后只补当前账期。
+          // 历史拉取不读取日度邮件正文；已匹配日度邮件保留原状态，正式账单全部落库后再补处理当前账期。
           if (isCurrentCycleParser(match.parser) && !shouldFetchCurrentCycleMail({
             history: true,
             lastUid: account.lastUid,
             statementDate: null,
             mailDate: env.date,
           })) {
+            if (seenStatus.get(env.uid) === 'matched') {
+              state.matched++;
+              continue;
+            }
             state.unmatched++;
             dailyUidsThisRun.add(env.uid);
-            skippedRows.push({
-              accountId,
-              uid: env.uid,
-              messageId: env.messageId?.slice(0, 255) ?? null,
-              fromAddress: env.from.slice(0, 255),
-              subject: env.subject.slice(0, 512),
-              mailDate: env.date,
-              status: 'unmatched',
-            });
+            await recordUnmatched(env);
             continue;
           }
 
           const mail = await fetchMailContext(client, env.uid, env);
           const result = tryParse(mail);
           if (result.matched && result.bills.length > 0) {
-            const mailLog = await prisma.mailLog.create({
-              data: {
+            const mailLog = await saveMailLog(
+              {
                 accountId,
                 uid: env.uid,
                 messageId: env.messageId?.slice(0, 255),
@@ -946,15 +1098,28 @@ async function runHistorySync(accountId: number): Promise<void> {
                 status: 'matched',
                 parserId: result.parserId,
               },
-            });
-            await applyParsedBills(mailLog.id, result.parserId, result.bills);
-            state.matched++;
+              forceReparse,
+            );
+            try {
+              await applyParsedBills(mailLog.id, result.parserId, result.bills);
+              state.matched++;
+            } catch (applyErr) {
+              await prisma.mailLog.update?.({
+                where: { id: mailLog.id },
+                data: {
+                  status: 'error',
+                  parserId: result.parserId,
+                  error: (applyErr instanceof Error ? applyErr.message : String(applyErr)).slice(0, 512),
+                },
+              })?.catch(() => undefined);
+              throw applyErr;
+            }
           } else {
             // 图片账单：正文/附件均无文本、金额全在图片里（如招行 2016-2021），不算错误
             if (isImageOnlyMail(mail)) {
               state.image++;
-              await prisma.mailLog.create({
-                data: {
+              await saveMailLog(
+                {
                   accountId,
                   uid: env.uid,
                   messageId: env.messageId?.slice(0, 255),
@@ -964,14 +1129,15 @@ async function runHistorySync(accountId: number): Promise<void> {
                   status: 'image',
                   parserId: result.matched ? result.parserId : match.parser.id,
                 },
-              });
+                forceReparse,
+              );
               continue;
             }
             // 借记卡综合对账单（如工行 2018-2019 个人综合对账单）：无信用卡账单可产出，记未匹配、不写 parserId、不计错误
             if (isDebitOnlyStatement(mail)) {
               state.unmatched++;
-              await prisma.mailLog.create({
-                data: {
+              await saveMailLog(
+                {
                   accountId,
                   uid: env.uid,
                   messageId: env.messageId?.slice(0, 255),
@@ -980,13 +1146,14 @@ async function runHistorySync(accountId: number): Promise<void> {
                   mailDate: env.date,
                   status: 'unmatched',
                 },
-              });
+                forceReparse,
+              );
               continue;
             }
             state.errors++;
             const error = result.matched ? result.error || '解析返回空' : '解析器未命中';
-            await prisma.mailLog.create({
-              data: {
+            await saveMailLog(
+              {
                 accountId,
                 uid: env.uid,
                 messageId: env.messageId?.slice(0, 255),
@@ -997,26 +1164,36 @@ async function runHistorySync(accountId: number): Promise<void> {
                 parserId: result.matched ? result.parserId : match.parser.id,
                 error: error.slice(0, 512),
               },
-            });
+              forceReparse,
+            );
           }
         } catch (err) {
           state.errors++;
-          if (err instanceof MailSourceLimitError) await recordMailSourceLimit(accountId, env, err);
+          if (err instanceof MailSourceLimitError) await recordMailSourceLimit(accountId, env, err, forceReparse);
           console.error(`[email] 历史拉取处理邮件失败 uid=${env.uid}:`, err);
         }
       }
       if (skippedRows.length > 0) {
-        await prisma.mailLog.createMany({ data: skippedRows });
+        await prisma.mailLog.createMany({ data: skippedRows, skipDuplicates: true });
       }
     }
 
     const currentCmbStatementDate = await latestBankStatementDate('招商银行');
-    const repaired = await reprocessCurrentCycleDailyLogs(client, accountId, currentCmbStatementDate);
-    state.matched += repaired.matchedUids.length;
+    const repaired = await reprocessCurrentCycleDailyLogs(client, accountId, currentCmbStatementDate, {
+      includeMatched: forceReparse,
+      minNewUid: account.lastUid > 0 ? account.lastUid : undefined,
+    });
+    state.matched = Math.max(
+      0,
+      state.matched + repaired.matchedUids.length - repaired.demotedMatchedUids.length - repaired.failedMatchedUids.length,
+    );
     state.errors += repaired.errors;
+    const reclassifiedUnmatched =
+      repaired.matchedUids.filter((uid) => dailyUidsThisRun.has(uid)).length +
+      repaired.errorUids.filter((uid) => dailyUidsThisRun.has(uid)).length;
     state.unmatched = Math.max(
       0,
-      state.unmatched - repaired.matchedUids.filter((uid) => dailyUidsThisRun.has(uid)).length,
+      state.unmatched - reclassifiedUnmatched + repaired.demotedMatchedUids.length,
     );
 
     await prisma.emailAccount.update({

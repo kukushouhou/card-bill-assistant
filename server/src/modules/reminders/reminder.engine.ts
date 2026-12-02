@@ -117,7 +117,8 @@ export function annualFeeSchedule(
   const feeMonth = Number(anchor.slice(5, 7));
   const feeDay = Number(anchor.slice(8, 10));
   const { year: ty } = monthParts(today);
-  const candidates = [dayOfMonthClamped(ty, feeMonth, feeDay), dayOfMonthClamped(ty + 1, feeMonth, feeDay)];
+  // 上年十二月收取的年费可能计入今年一月尚未出账的账期。
+  const candidates = [ty - 1, ty, ty + 1].map(year => dayOfMonthClamped(year, feeMonth, feeDay));
 
   for (const feeDate of candidates) {
     // 年费落入的账期：年费日之后（含当天）最近的出账日所在月

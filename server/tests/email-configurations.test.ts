@@ -1,7 +1,7 @@
 import express from 'express';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const db = vi.hoisted(() => ({ emailAccount: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() }, $transaction: vi.fn() }));
+const db = vi.hoisted(() => ({ emailAccount: { findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() }, $transaction: vi.fn() }));
 const testConnection = vi.hoisted(() => vi.fn());
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 vi.mock('../src/lib/crypto', () => ({ decrypt: () => 'synthetic-old-secret' }));
@@ -69,6 +69,13 @@ describe('迁移内多邮箱设置', () => {
     db.emailAccount.findMany.mockResolvedValue([accounts[0]]);
     expect((await save([{ id: 1 }, { id: 2 }])).status).toBe(409);
     expect((await save([{ id: 1 }, { id: 1 }])).status).toBe(400);
+    expect(testConnection).not.toHaveBeenCalled();
+  });
+
+  it('批量提交重复邮箱或与其他已有邮箱重名时返回 409 且不发起 IMAP 连接测试', async () => {
+    expect((await save([{ id: 1, email: 'dup@example.test' }, { id: 2, email: 'DUP@example.test' }])).status).toBe(409);
+    db.emailAccount.findFirst.mockResolvedValueOnce({ id: 9, email: 'taken@example.test' });
+    expect((await save([{ id: 1, email: 'taken@example.test' }])).status).toBe(409);
     expect(testConnection).not.toHaveBeenCalled();
   });
 

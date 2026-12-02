@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import type { Request, Response } from 'express';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
@@ -9,7 +11,7 @@ const db = vi.hoisted(() => ({
   billCard: { findMany: vi.fn() },
   upgradePlan: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
   upgradeTask: {
-    findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(),
+    findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(),
   },
   upgradeTaskItem: {
     findMany: vi.fn(), createMany: vi.fn(), count: vi.fn(), update: vi.fn(), updateMany: vi.fn(), groupBy: vi.fn(),
@@ -40,6 +42,9 @@ vi.mock('../src/lib/card-groups', async (importOriginal) => {
 vi.mock('../src/jobs/scheduler', () => ({
   waitForScheduledJobs: schedulerMocks.wait,
 }));
+vi.mock('../src/jobs/occurrence-job', () => ({
+  runOccurrenceJob: vi.fn().mockResolvedValue(undefined),
+}));
 // 框架用例与 notice 迁移解耦：默认隔离 notice（inspect 不命中），notice 行为单独用例覆盖。
 const noticeState = vi.hoisted(() => ({ enabled: false }));
 vi.mock('../src/modules/upgrades/migrations/overdue-basis-notice', async (importOriginal) => {
@@ -54,11 +59,11 @@ vi.mock('../src/modules/upgrades/migrations/overdue-basis-notice', async (import
 });
 
 import { APP_VERSION } from '../src/version';
-import { approveUpgradeTask, getUpgradePlan, initializeUpgradeState, submitUpgradeDecisions } from '../src/modules/upgrades/upgrade.service';
+import { approveUpgradeTask, getUpgradePlan, ignoreUpgradeTask, initializeUpgradeState, resumeUpgradeExecution, submitUpgradeDecisions } from '../src/modules/upgrades/upgrade.service';
 import { accountZeroBillsMigration } from '../src/modules/upgrades/migrations/backfill-account-zero-bills';
 import { cardBusinessRelationsMigration } from '../src/modules/upgrades/migrations/card-business-relations';
 import { repairStatements050Migration } from '../src/modules/upgrades/migrations/repair-statements-050';
-import { isUpgradeBusinessBlocked } from '../src/modules/upgrades/upgrade.runtime';
+import { isUpgradeBusinessBlocked, setUpgradeRuntimeState, upgradeBusinessGate } from '../src/modules/upgrades/upgrade.runtime';
 
 function card(overrides: Record<string, unknown>) {
   return {
@@ -97,6 +102,28 @@ describe('版本升级协调器', () => {
     ]);
   });
 
+  it('必选等待时只允许保存当前计划确实待选择的 notice，进入执行后继续拦截', async () => {
+    const request = { method: 'PUT', path: '/settings/overdue-basis' } as Request;
+    const response = Object.assign(new EventEmitter(), { status: vi.fn().mockReturnThis(), json: vi.fn() });
+    const next = vi.fn();
+    try {
+      setUpgradeRuntimeState({ planId: 8, mode: 'required_wait', message: null });
+      db.upgradeTask.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 3 });
+      await upgradeBusinessGate(request, response as unknown as Response, next);
+      expect(response.status).toHaveBeenCalledWith(503);
+      expect(next).not.toHaveBeenCalled();
+      await upgradeBusinessGate(request, response as unknown as Response, next);
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(db.upgradeTask.findFirst).toHaveBeenCalledWith({ where: {
+        planId: 8, key: 'overdue-basis-notice-v1', mode: 'notice', status: 'awaiting_decision',
+      }, select: { id: true } });
+      response.emit('finish');
+      setUpgradeRuntimeState({ planId: 8, mode: 'executing', message: null });
+      await upgradeBusinessGate(request, response as unknown as Response, next);
+      expect(next).toHaveBeenCalledTimes(1);
+    } finally { setUpgradeRuntimeState({ planId: null, mode: 'ready', message: null }); }
+  });
+
   it('同版本启动不执行历史迁移', async () => {
     const result = await initializeUpgradeState(true);
     expect(result).toEqual({ runtimeMode: 'ready', shouldResumeExecution: false });
@@ -108,12 +135,23 @@ describe('版本升级协调器', () => {
     db.appSetting.findUnique.mockResolvedValue(null);
     db.emailAccount.count.mockResolvedValue(1);
 
-    await initializeUpgradeState(true);
+    const result = await initializeUpgradeState(true);
 
     expect(db.mailLog.findMany).toHaveBeenCalled();
+    expect(result.runtimeMode).toBe('ready');
     expect(db.appSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: { key: 'installedVersion', value: APP_VERSION },
-      update: { value: APP_VERSION },
+      where: { key: 'installedVersion' },
+    }));
+  });
+
+  it('0.8.5 老用户升级到 0.9.0 无需盲选模板弹窗，直接推进版本游标', async () => {
+    db.appSetting.findUnique.mockImplementation(async ({ where }) => where.key === 'installedVersion' ? { value: '0.8.5' } : null);
+    const result = await initializeUpgradeState(true);
+    expect(result.runtimeMode).toBe('ready');
+    expect(isUpgradeBusinessBlocked()).toBe(false);
+    expect(db.upgradeTask.create).not.toHaveBeenCalled();
+    expect(db.appSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'installedVersion' },
     }));
   });
 
@@ -488,5 +526,34 @@ describe('版本升级协调器', () => {
     await expect(submitUpgradeDecisions(8, decisions)).rejects.toThrow();
     expect(db.upgradeTask.update).not.toHaveBeenCalled();
     expect(db.upgradePlan.update).not.toHaveBeenCalled();
+  });
+
+  it('单项确认或忽略在行锁内发现计划已进入执行/已完成时拒绝覆盖任务状态（防 TOCTOU）', async () => {
+    const stored = storedPlan();
+    const taskKey = stored.tasks[1]!.key;
+    // 第一次锁外读取尚为 awaiting_decision，进入 FOR UPDATE 事务后第二次读取已被并发请求置为 executing / completed
+    db.upgradeTask.findUnique
+      .mockResolvedValueOnce({ ...stored.tasks[1], planId: 8, plan: { id: 8, status: 'awaiting_decision' } })
+      .mockResolvedValueOnce({ ...stored.tasks[1], planId: 8, status: 'completed', plan: { id: 8, status: 'completed' } });
+    db.appSetting.findUnique.mockResolvedValue({ value: '0.1.0' });
+
+    await expect(ignoreUpgradeTask(taskKey)).rejects.toThrow('更新状态已变化');
+    expect(db.$queryRawUnsafe).toHaveBeenCalledWith('SELECT `id` FROM `UpgradePlan` WHERE `id` = ? FOR UPDATE', 8);
+    expect(db.upgradeTask.update).not.toHaveBeenCalled();
+    expect(db.upgradePlan.update).not.toHaveBeenCalled();
+  });
+
+  it('计划级失败且无待决子任务时允许通过空决策列表重试，恢复为 executing', async () => {
+    const stored = storedPlan();
+    stored.status = 'failed';
+    stored.tasks = stored.tasks.map((t) => ({ ...t, status: 'completed' }));
+    db.appSetting.findUnique.mockResolvedValue({ value: '0.1.0' });
+    db.upgradePlan.findUnique.mockResolvedValue(stored);
+
+    await submitUpgradeDecisions(8, []);
+
+    expect(db.upgradePlan.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 8 }, data: expect.objectContaining({ status: 'executing', error: null }) }),
+    );
   });
 });

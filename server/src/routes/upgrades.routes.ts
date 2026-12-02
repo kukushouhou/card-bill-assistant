@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '../lib/errors';
+import { asyncHandler, MAX_INT32 } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { latestStatementRepairResult } from '../modules/upgrades/statement-repair-result';
 import {
@@ -21,8 +21,8 @@ router.get('/', asyncHandler(async (_req, res) => {
 }));
 
 const decisionsSchema = z.object({
-  planId: z.number().int().positive(),
-  decisions: z.array(z.object({ key: z.string().min(1), action: z.enum(['approve', 'ignore']) })).min(1),
+  planId: z.number().int().positive().max(MAX_INT32),
+  decisions: z.array(z.object({ key: z.string().min(1), action: z.enum(['approve', 'ignore']) })),
 });
 
 router.post('/decisions', asyncHandler(async (req, res) => {

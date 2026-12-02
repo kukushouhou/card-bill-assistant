@@ -119,11 +119,14 @@ describe('账单卡片范围', () => {
     expect(prisma.customReminderOccurrence.findMany).not.toHaveBeenCalled();
   });
 
-  it('套卡 ID 不能与单卡筛选同时使用', async () => {
+  it('套卡 ID 不能与单卡筛选同时使用，且越界 INT32 ID 返回 400', async () => {
     await withServer('/api/bills', billsRouter, async (url) => {
       const response = await fetch(`${url}/api/bills?cardId=42&cardIds=42,43`);
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ error: '卡片筛选条件不能同时使用' });
+
+      const overflow = await fetch(`${url}/api/bills?cardIds=9999999999`);
+      expect(overflow.status).toBe(400);
     });
 
     expect(prisma.card.findMany).not.toHaveBeenCalled();
@@ -250,13 +253,27 @@ describe('提醒卡片范围', () => {
     prisma.customReminderOccurrence.createMany.mockResolvedValue({ count: 0 });
   });
 
-  it('今日待办排除隐藏卡，但保留冻结卡的还款义务', async () => {
-    await withServer('/api/reminders', remindersRouter, async (url) => {
-      const response = await fetch(`${url}/api/reminders/todos`);
-      expect(response.status).toBe(200);
-    });
+  it('今日待办排除隐藏卡，保留冻结卡义务，且附属卡不生成独立未取得账单占位、占位卡优先展示 displayLast4', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(fromYmd('2026-09-07'));
+    try {
+      const visibleCards = [
+        fixedCard({ id: 42, cardLast4: '----', displayLast4: '8866', businessRole: 'primary', businessPrimaryId: null }),
+        fixedCard({ id: 43, cardLast4: '9911', displayLast4: '9911', businessRole: 'supplementary', businessPrimaryId: 42 }),
+      ];
+      prisma.card.findMany.mockResolvedValue(visibleCards);
+      await withServer('/api/reminders', remindersRouter, async (url) => {
+        const response = await fetch(`${url}/api/reminders/todos`);
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as { items: Array<Record<string, unknown>> };
+        expect(body.items).toHaveLength(1);
+        expect(body.items[0]).toMatchObject({ cardId: 42, cardTails: ['8866'], missing: true });
+      });
 
-    expect(prisma.card.findMany).toHaveBeenCalledWith({ where: { hidden: false } });
+      expect(prisma.card.findMany).toHaveBeenCalledWith({ where: { hidden: false } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('未来提醒只加载正常使用且未隐藏的卡', async () => {
@@ -413,5 +430,197 @@ describe('自定义提醒期次处理', () => {
       data: { suspended: false, name: '新名称', note: '新备注' },
     });
     expect(prisma.customReminderOccurrence.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('停用期间修改过周期或固定金额后重新启用时，重建未到期的旧留存期次且保留已逾期未结清期次', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(fromYmd('2026-11-12'));
+    try {
+      const pausedEditedRule = {
+        id: 12,
+        name: '房租',
+        businessType: 'fixed_bill',
+        type: 'monthly',
+        interval: 1,
+        anchorDate: fromYmd('2026-10-01'),
+        dayOfWeek: null,
+        dayOfMonth: 25,
+        monthOfYear: null,
+        specificDate: null,
+        daysBefore: [5, 0],
+        fixedAmount: 2000,
+        note: null,
+        enabled: false,
+        disabledAt: fromYmd('2026-11-12'),
+        hideOpenWhenDisabled: true,
+      };
+      prisma.customReminder.findUnique.mockResolvedValue(pausedEditedRule);
+      prisma.customReminder.update.mockImplementation(async ({ data }) => ({ ...pausedEditedRule, ...data }));
+      prisma.customReminderOccurrence.findMany.mockResolvedValue([
+        {
+          id: 90,
+          reminderId: 12,
+          status: 'open',
+          businessType: 'fixed_bill',
+          targetDate: fromYmd('2026-10-15'),
+          daysBefore: [5, 0],
+          amount: 1500,
+        },
+        {
+          id: 91,
+          reminderId: 12,
+          status: 'open',
+          businessType: 'fixed_bill',
+          targetDate: fromYmd('2026-11-15'),
+          daysBefore: [5, 0],
+          amount: 1500,
+        },
+      ]);
+
+      await withServer('/api/reminders', remindersRouter, async (url) => {
+        const response = await fetch(`${url}/api/reminders/custom/12`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: '房租',
+            businessType: 'fixed_bill',
+            type: 'monthly',
+            interval: 1,
+            dayOfWeek: null,
+            dayOfMonth: 25,
+            monthOfYear: null,
+            specificDate: null,
+            daysBefore: [5, 0],
+            fixedAmount: 2000,
+            note: null,
+            enabled: true,
+          }),
+        });
+        expect(response.status).toBe(200);
+      });
+
+      expect(prisma.customReminderOccurrence.deleteMany).toHaveBeenCalledWith({
+        where: {
+          reminderId: 12,
+          status: 'open',
+          targetDate: { gte: fromYmd('2026-11-12') },
+        },
+      });
+      expect(prisma.customReminderOccurrence.updateMany).toHaveBeenCalledWith({
+        where: {
+          reminderId: 12,
+          status: 'open',
+          targetDate: { lt: fromYmd('2026-11-12') },
+        },
+        data: { name: '房租', note: null, suspended: false },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('账单汇总与走势接口支持套卡 cardIds 过滤并拦截混合卡片筛选', async () => {
+    prisma.card.findMany.mockResolvedValue([
+      fixedCard({ id: 42 }),
+      fixedCard({ id: 43, cardLast4: '9911', displayLast4: '9911' }),
+    ]);
+    prisma.bill.findMany.mockResolvedValue([
+      {
+        id: 301,
+        cardId: 42,
+        period: '2026-08',
+        statementDate: fromYmd('2026-08-10'),
+        dueDate: fromYmd('2026-08-28'),
+        amount: 600,
+        minAmount: 60,
+        currency: 'CNY',
+        paidStatus: 'unpaid',
+        paidAmount: null,
+        paidAt: null,
+        source: 'email',
+        cards: [],
+        card: { hidden: false },
+      },
+    ]);
+
+    await withServer('/api/bills', billsRouter, async (url) => {
+      const summaryResp = await fetch(`${url}/api/bills/summary?cardIds=42,43`);
+      expect(summaryResp.status).toBe(200);
+      expect(await summaryResp.json()).toMatchObject({ billCount: 1, totalAmount: 600, unpaidTotal: 600 });
+      expect(prisma.card.findMany).toHaveBeenCalledWith({ where: { hidden: false, id: { in: [42, 43] } } });
+      expect(prisma.customReminderOccurrence.findMany).not.toHaveBeenCalled();
+
+      const trendResp = await fetch(`${url}/api/bills/trend?cardIds=42,43&months=6`);
+      expect(trendResp.status).toBe(200);
+
+      const conflictResp = await fetch(`${url}/api/bills/summary?cardIds=42,43&cardId=42`);
+      expect(conflictResp.status).toBe(400);
+    });
+  });
+
+  it('单次提醒在停用期间修改过目标日且旧目标日已过后重新启用时，清除旧过期留存项而不产生双期次', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(fromYmd('2026-11-11'));
+    try {
+      const pausedEditedOnce = {
+        id: 15,
+        name: '一次性物业费',
+        businessType: 'fixed_bill',
+        type: 'once',
+        interval: 1,
+        anchorDate: fromYmd('2026-11-11'),
+        dayOfWeek: null,
+        dayOfMonth: null,
+        monthOfYear: null,
+        specificDate: fromYmd('2026-11-25'),
+        daysBefore: [3, 0],
+        fixedAmount: 800,
+        note: null,
+        enabled: false,
+        disabledAt: fromYmd('2026-11-09'),
+        hideOpenWhenDisabled: true,
+      };
+      prisma.customReminder.findUnique.mockResolvedValue(pausedEditedOnce);
+      prisma.customReminder.update.mockImplementation(async ({ data }) => ({ ...pausedEditedOnce, ...data }));
+      prisma.customReminderOccurrence.findMany.mockResolvedValue([
+        {
+          id: 95,
+          reminderId: 15,
+          status: 'open',
+          businessType: 'fixed_bill',
+          targetDate: fromYmd('2026-11-10'),
+          daysBefore: [3, 0],
+          amount: 800,
+        },
+      ]);
+
+      await withServer('/api/reminders', remindersRouter, async (url) => {
+        const response = await fetch(`${url}/api/reminders/custom/15`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: '一次性物业费',
+            businessType: 'fixed_bill',
+            type: 'once',
+            interval: 1,
+            dayOfWeek: null,
+            dayOfMonth: null,
+            monthOfYear: null,
+            specificDate: '2026-11-25',
+            daysBefore: [3, 0],
+            fixedAmount: 800,
+            note: null,
+            enabled: true,
+          }),
+        });
+        expect(response.status).toBe(200);
+      });
+
+      expect(prisma.customReminderOccurrence.deleteMany).toHaveBeenCalledWith({
+        where: { reminderId: 15, status: 'open' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

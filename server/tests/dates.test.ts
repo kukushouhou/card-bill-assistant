@@ -6,12 +6,17 @@ import {
   daysBetween,
   formatCn,
   fromYmd,
+  isValidYm,
+  isValidYmd,
   lastDayOfMonth,
   monthParts,
   periodOf,
   shanghaiMidnight,
   ymd,
 } from '../src/lib/dates';
+import { cycleEnd, parseDate } from '../src/parsers/_util';
+import { normalizeTransactionDate } from '../src/parsers/pipeline';
+import { cmbdaily2026Parser } from '../src/parsers/banks/cmbdaily-2026';
 
 describe('上海时区日期工具', () => {
   it('ymd 输出 YYYY-MM-DD', () => {
@@ -25,10 +30,18 @@ describe('上海时区日期工具', () => {
     expect(ymd(d)).toBe('2026-08-21');
   });
 
-  it('fromYmd 构造与校验', () => {
+  it('fromYmd 构造与校验（含溢出或不存在的日历日期拦截）', () => {
     expect(ymd(fromYmd('2026-08-21'))).toBe('2026-08-21');
     expect(() => fromYmd('2026/08/21')).toThrow();
     expect(() => fromYmd('2026-8-21')).toThrow();
+    expect(() => fromYmd('2026-02-31')).toThrow();
+    expect(() => fromYmd('2026-99-99')).toThrow();
+    expect(isValidYmd('9999-12-15')).toBe(false);
+    expect(isValidYmd('1969-12-31')).toBe(false);
+    expect(isValidYm('2026-12')).toBe(true);
+    expect(isValidYm('2026-00')).toBe(false);
+    expect(isValidYm('2026-13')).toBe(false);
+    expect(isValidYm('9999-12')).toBe(false);
   });
 
   it('lastDayOfMonth 处理闰年', () => {
@@ -68,5 +81,38 @@ describe('上海时区日期工具', () => {
   it('formatCn 中文日期', () => {
     expect(formatCn(fromYmd('2026-08-05'))).toBe('8月5日');
     expect(formatCn(fromYmd('2026-11-25'))).toBe('11月25日');
+  });
+
+  it('解析器跨层调用链对跨年闰日与占位脏日期宽容降级返回 null，不抛未捕获异常', () => {
+    // 非闰年 1 月账单含上年闰日 02/29 分期明细：第一轮 2025-02-29 返回 null，自动落到 2024-02-29
+    const leapTx = normalizeTransactionDate('02/29', fromYmd('2025-01-05'));
+    expect(leapTx && ymd(leapTx)).toBe('2024-02-29');
+
+    // 银行占位或溢出日期安全降级为 null，不炸毁入库事务
+    expect(normalizeTransactionDate('99/99', fromYmd('2026-05-10'))).toBeNull();
+    expect(normalizeTransactionDate('0000', fromYmd('2026-05-10'))).toBeNull();
+    expect(parseDate('2026-02-30')).toBeNull();
+    expect(parseDate('0000-00-00')).toBeNull();
+    expect(cycleEnd('2026/01/30-2026/02/30')).toBeNull();
+
+    // 招行日度流水遇到异常日历头安全跳过，继续解析后续正常消费行
+    const daily = cmbdaily2026Parser.parse({
+      from: 'ccsvc@message.cmbchina.com',
+      subject: '每日信用管家',
+      date: fromYmd('2026-03-02'),
+      text: [
+        '2026/02/30 您的消费明细如下',
+        '10:00:00',
+        'CNY 100.00',
+        '尾号3096 消费 异常日期测试',
+        '2026/03/01 您的消费明细如下',
+        '12:30:00',
+        'CNY 88.50',
+        '尾号3096 消费 正常消费测试',
+      ].join('\n'),
+    });
+    expect(daily).toHaveLength(1);
+    expect(daily[0]?.transactions).toHaveLength(1);
+    expect(daily[0]?.transactions[0]?.amount).toBe(88.5);
   });
 });

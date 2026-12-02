@@ -42,7 +42,8 @@ export default function SkinProvider({ children }: { children: ReactNode }) {
   const [skin, setSkin] = useState<SkinDescriptor>(initialSkin);
   const [mode, updateMode] = useState<ColorMode>(initialMode);
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
-  const [mobile, setMobile] = useState(() => matchMedia('(max-width: 1023px)').matches);
+  const [mobile, setMobile] = useState(() => matchMedia('(width < 1024px)').matches);
+  const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const desiredVariant = ((mobile ? 'mobile' : 'desktop') + '-' + (mode === 'system' ? dark ? 'dark' : 'light' : mode)) as SkinVariant;
@@ -55,10 +56,10 @@ export default function SkinProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => { setSkinVariables(document.documentElement, tokens); }, [tokens]);
   useEffect(() => {
-    const color = matchMedia('(prefers-color-scheme: dark)'); const device = matchMedia('(max-width: 1023px)');
-    const onColor = () => setDark(color.matches); const onDevice = () => setMobile(device.matches);
-    color.addEventListener('change', onColor); device.addEventListener('change', onDevice);
-    return () => { color.removeEventListener('change', onColor); device.removeEventListener('change', onDevice); };
+    const color = matchMedia('(prefers-color-scheme: dark)'); const device = matchMedia('(width < 1024px)'); const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const onColor = () => setDark(color.matches); const onDevice = () => setMobile(device.matches); const onMotion = () => setReducedMotion(motion.matches);
+    color.addEventListener('change', onColor); device.addEventListener('change', onDevice); motion.addEventListener('change', onMotion);
+    return () => { color.removeEventListener('change', onColor); device.removeEventListener('change', onDevice); motion.removeEventListener('change', onMotion); };
   }, []);
 
   const activate = useCallback(async (candidate: SkinDescriptor, save: boolean) => {
@@ -120,7 +121,7 @@ export default function SkinProvider({ children }: { children: ReactNode }) {
   const setMode = (value: ColorMode) => { updateMode(value); try { localStorage.setItem(MODE_KEY, value); } catch { /* 当前会话保持偏好。 */ } };
 
   return <SkinContext.Provider value={{ skin, variant, mode, busy, error, setMode, apply, refresh }}>
-    <SkinAssetsContext.Provider value={{ skin, variant }}><ConfigProvider button={{ autoInsertSpace: false }} locale={zhCN} theme={skinTheme(tokens, variant.endsWith('dark'))}><AntApp>{children}</AntApp></ConfigProvider></SkinAssetsContext.Provider>
+    <SkinAssetsContext.Provider value={{ skin, variant }}><ConfigProvider button={{ autoInsertSpace: false }} locale={zhCN} theme={skinTheme(tokens, variant.endsWith('dark'), reducedMotion)}><AntApp>{children}</AntApp></ConfigProvider></SkinAssetsContext.Provider>
   </SkinContext.Provider>;
 }
 

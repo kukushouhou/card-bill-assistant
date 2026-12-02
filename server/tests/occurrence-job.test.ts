@@ -85,4 +85,55 @@ describe('北京时间期次生成与持久成功日', () => {
     await runOccurrenceJob();
     expect(db.upsert.mock.calls[1][0].update.value).toBe('2026-11-27');
   });
+
+  it('每日推送前 force=true 在退避窗口内也会强制补齐当日实例', async () => {
+    const { runOccurrenceJob } = await import('../src/jobs/occurrence-job');
+    prepare.mockRejectedValueOnce(new Error('08:00 瞬时失败')).mockResolvedValue(undefined);
+    clock('08:00', '2026-11-28');
+    await runOccurrenceJob();
+    expect(db.upsert).not.toHaveBeenCalled();
+
+    // 08:35 处于 09:00 前的退避窗口内，普通轮询跳过，但推送前 force=true 立即补齐
+    clock('08:35', '2026-11-28');
+    await runOccurrenceJob();
+    expect(prepare).toHaveBeenCalledTimes(1);
+
+    await runOccurrenceJob(new Date(), { force: true });
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(db.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: { value: '2026-11-28' },
+    }));
+  });
+
+  it('多个并发等待者在前一轮跨日完成后严格串行，不会双跑或提前放行 waitForOccurrenceJob', async () => {
+    const { runOccurrenceJob, waitForOccurrenceJob } = await import('../src/jobs/occurrence-job');
+    db.upsert.mockResolvedValue({});
+    let finishFirst!: () => void;
+    let finishSecond!: () => void;
+    prepare
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finishFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finishSecond = resolve; }));
+
+    clock('23:59', '2026-11-28');
+    const p1 = runOccurrenceJob();
+    await Promise.resolve();
+
+    clock('00:00', '2026-11-29');
+    const p2 = runOccurrenceJob();
+    const p3 = runOccurrenceJob(new Date(), { force: true });
+
+    finishFirst();
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    expect(prepare).toHaveBeenCalledTimes(2);
+
+    let drained = false;
+    const drainPromise = waitForOccurrenceJob().then(() => { drained = true; });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    finishSecond();
+    await Promise.all([p1, p2, p3, drainPromise]);
+    expect(drained).toBe(true);
+    expect(prepare).toHaveBeenCalledTimes(2);
+  });
 });

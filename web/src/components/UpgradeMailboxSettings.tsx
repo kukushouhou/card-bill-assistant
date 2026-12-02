@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, App, Button, Form, Modal } from 'antd';
 import { api } from '../api/client';
 import { useDraftGuard } from '../lib/draftGuard';
@@ -12,16 +12,18 @@ export default function UpgradeMailboxSettings({ accounts, onClose }: { accounts
   const { isMobile } = useResponsive();
   const [form] = Form.useForm<{ accounts: AccountFormValues[] }>();
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [dirty, setDirty] = useState(false);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useDraftGuard(dirty);
-  const cancel = () => { if (!saving) { if (dirty) setLeaveConfirm(true); else onClose(); } };
+  const cancel = () => { if (!saving && !savingRef.current) { if (dirty) setLeaveConfirm(true); else onClose(); } };
   const save = async () => {
-    if (saving) return;
+    if (saving || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
       const values = await form.validateFields();
-      setSaving(true);
       setError(null);
       await api.put('/api/email/accounts/configurations', { accounts: values.accounts.map((value, i) => {
         const { authPassword, ...fields } = value;
@@ -35,13 +37,16 @@ export default function UpgradeMailboxSettings({ accounts, onClose }: { accounts
       if (!(error && typeof error === 'object' && 'errorFields' in error)) {
         setError(error instanceof Error ? error.message : '邮箱设置保存失败');
       }
-    } finally { setSaving(false); }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   return <Modal title="邮箱设置" open width={isMobile ? '100vw' : 'min(1000px, 94vw)'}
     className={isMobile ? 'email-account-mobile-modal' : 'upgrade-mailbox-settings'}
     style={isMobile ? { top: 0, maxWidth: '100vw', paddingBottom: 0 } : { top: 40 }}
-    onCancel={cancel} maskClosable={false} closable={!saving} keyboard={!saving}
+    onCancel={cancel} mask={{ closable: false }} closable={!saving} keyboard={!saving}
     footer={leaveConfirm ? null : <><Button disabled={saving} onClick={cancel}>取消</Button>
       <Button type="primary" loading={saving} onClick={() => void save()}>完成设置</Button></>}>
     <p>以下邮箱无法读取，请检查连接信息和授权码。设置完成后，返回升级窗口点击重试。</p>

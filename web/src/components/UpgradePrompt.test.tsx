@@ -3,6 +3,7 @@ import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpgradePlan, UpgradeTask } from '../api/types';
+import { AppVersionContext } from '../appName';
 import UpgradePrompt from './UpgradePrompt';
 
 const apiMocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
@@ -131,7 +132,7 @@ describe('整批确认升级选择', () => {
     const user = userEvent.setup();
     render(<App><UpgradePrompt /></App>);
     await screen.findByText('新增逾期提醒设置');
-    expect(screen.getByText('新选项')).toBeTruthy();
+    expect(screen.queryByText('新选项')).toBeNull();
     // notice 只告知新选项，不提供忽略/执行二选一，也没有忽略警告。
     expect(screen.queryByText('忽略')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -143,6 +144,15 @@ describe('整批确认升级选择', () => {
     expect(apiMocks.post).toHaveBeenCalledWith('/api/upgrades/decisions', {
       planId: 8, decisions: [{ key: 'overdue-basis-notice-v1', action: 'approve' }],
     });
+  });
+
+  it('处理上次的升级时说明当前程序版本和后续提示', async () => {
+    const current = plan([task('abc', '补齐农行历史账单')]);
+    current.toVersion = '0.8.4';
+    apiMocks.get.mockResolvedValue(current);
+    render(<AppVersionContext.Provider value="0.9.0"><App><UpgradePrompt /></App></AppVersionContext.Provider>);
+    expect(await screen.findByText('继续上次升级')).toBeTruthy();
+    expect(screen.getByText(/当前程序版本为 0.9.0/).textContent).toContain('有需要确认的项目时会再次提示');
   });
 
   it('必选项目不提供忽略，混合计划同一次确认', async () => {
@@ -173,7 +183,9 @@ describe('整批确认升级选择', () => {
     expect(screen.queryByRole('radio')).toBeNull();
     await user.click(screen.getByRole('button', { name: /^重\s*试$/ }));
     await screen.findByText('连接失败，请重试');
-    await waitFor(() => expect(screen.getByRole('button', { name: /^重\s*试$/ }).hasAttribute('disabled')).toBe(false));
+    // jsdom 29 的可访问名称计算会把退场 loading 图标的 aria-label 计入按钮名称（"loading 重 试"），
+    // 因此只锚定尾部文字；页面中名称以「重试」结尾的按钮唯一。
+    await waitFor(() => expect(screen.getByRole('button', { name: /重\s*试$/ }).hasAttribute('disabled')).toBe(false));
     expect(apiMocks.post).toHaveBeenCalledTimes(1);
   });
 

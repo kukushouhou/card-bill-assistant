@@ -22,7 +22,7 @@ async function inspectPopups(page: Page, info: TestInfo, expectedInViewport = tr
   for (const scenario of [
     { name: 'select', path: '/cards', trigger: () => page.getByRole('combobox', { name: '卡片排序方式' }), selector: '.ant-select-dropdown' },
     { name: 'dropdown', path: '/cards', trigger: () => page.getByRole('button', { name: '打开 交通银行（0988）卡片设置' }), selector: '.ant-dropdown' },
-    { name: 'popconfirm', path: '/email', trigger: () => page.getByRole('button', { name: /重新同步$/ }), selector: '.ant-popover' },
+    { name: 'popconfirm', path: '/email', trigger: () => page.getByRole('button', { name: /解绑$/ }), selector: '.ant-popover' },
   ]) {
     await page.goto(scenario.path);
     await scenario.trigger().click();

@@ -132,7 +132,7 @@ export default function AccountForm({
   confirmLoading,
   disabled,
   draft,
-  onDraftChange,
+  onDraftChange, accountEnabled = true, onPullHistory,
 }: {
   initial?: EmailConnection | null;
   onOk: (values: AccountFormValues, test: boolean) => Promise<void>;
@@ -140,7 +140,7 @@ export default function AccountForm({
   confirmLoading: boolean;
   disabled: boolean;
   draft: AccountFormDraft | null;
-  onDraftChange: (draft: AccountFormDraft) => void;
+  onDraftChange: (draft: AccountFormDraft) => void; accountEnabled?: boolean; onPullHistory?: () => void;
 }) {
   const [form] = Form.useForm<AccountFormValues>();
   const [testing, setTesting] = useState(false);
@@ -212,6 +212,26 @@ export default function AccountForm({
       >
         <EmailAccountFields existing={!!initial} onAutoFill={updateDraft} />
       </Form>
+      {initial && onPullHistory && (
+        <div className="email-history-maint-box">
+          <div className="email-history-maint-meta">
+            <strong>历史邮件补拉</strong>
+            <span className="email-history-maint-desc">
+              {!accountEnabled
+                ? '该邮箱当前已停用，启用后可拉取完整历史账单邮件。'
+                : draft?.dirty
+                  ? '请先保存或取消当前修改，再执行完整历史邮件补拉。'
+                  : '不限时间扫描收件箱全部历史账单邮件（已处理邮件自动跳过），用于补全早期账单。'}
+            </span>
+          </div>
+          <Button
+            disabled={disabled || confirmLoading || testing || !accountEnabled || Boolean(draft?.dirty)}
+            onClick={onPullHistory}
+          >
+            拉取完整历史邮件
+          </Button>
+        </div>
+      )}
     </>
   );
 

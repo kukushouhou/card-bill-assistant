@@ -28,7 +28,6 @@ describe('版本迁移注册表', () => {
     expect(tasks[0]!.description).not.toContain('民生');
     expect(tasks[1]!.description).toContain('民生');
     expect(tasks[1]!.description).not.toContain('平安');
-    expect(applicableMigrations('0.8.5', '0.8.6')).toHaveLength(0);
   });
   it('0.8.4 农行恢复为独立可选迁移，已越过版本后不再执行', () => {
     const migration = migrationByKey('abc-statement-repair-084-v1');

@@ -80,13 +80,35 @@ test('邮箱测试不保存，日志带账户，进度退出后可从全局重�
   const requests: string[] = []; page.on('request', request => requests.push(request.url()));
   await expect(page.getByText('信用卡电子账单', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '返回邮箱账户' }).click();
-  await page.getByRole('button', { name: '拉取历史', exact: false }).click();
-  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByRole('button', { name: '拉取完整历史邮件', exact: true }).click();
   await expect(page.getByRole('dialog').getByText('任务将在后台继续，可离开此页面后从任务条返回查看。')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '返回邮箱绑定' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.locator('.desktop-header-actions').getByRole('button', { name: '历史拉取进度' }).click();
   await expect(page.getByRole('dialog').getByText(/33.3%/)).toBeVisible();
+});
+
+test('手机端邮箱首次绑定平滑衔接历史引导，重新同步与日志发件人展示正常', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/email');
+  await page.getByRole('button', { name: /重新同步$/ }).click();
+  await expect(page.locator('.mobile-flow-footer .mobile-flow-action-row')).toBeVisible();
+  await page.getByRole('button', { name: '开始重新同步', exact: true }).click();
+  await expect(page.getByText('重新同步完成')).toBeVisible();
+
+  await page.getByRole('button', { name: /绑定邮箱$/ }).click();
+  await page.getByLabel('邮箱地址', { exact: false }).fill('mobile@example.test');
+  await page.getByLabel('IMAP 服务器', { exact: false }).fill('imap.example.test');
+  await page.getByLabel('登录账号', { exact: false }).fill('mobile@example.test');
+  await page.getByLabel('授权码 / 密码', { exact: false }).fill('secret-code');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText('是否拉取历史账单邮件？')).toBeVisible();
+  await expect(page.locator('.mobile-flow-footer .mobile-flow-action-row')).toBeVisible();
+  await page.getByRole('button', { name: '暂不拉取', exact: true }).click();
+
+  await page.getByRole('tab', { name: '同步日志' }).click();
+  await expect(page.getByText('bank@example.test')).toBeVisible();
 });
 
 test('通知渠道编辑取消保留草稿，放弃后不改变实例', async ({ page, request }) => {

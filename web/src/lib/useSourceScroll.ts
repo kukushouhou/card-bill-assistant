@@ -12,7 +12,7 @@ export function useSourceScroll() {
     let stopped = false;
     const restore = () => {
       if (stopped) return;
-      if (matchMedia('(max-width: 1023px)').matches) root.scrollTop = desired;
+      if (matchMedia('(width < 1024px)').matches) root.scrollTop = desired;
       else window.scrollTo(0, desired);
     };
     const stop = () => { stopped = true; observer.disconnect(); };

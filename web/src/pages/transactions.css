@@ -45,8 +45,8 @@
 }
 
 .transaction-mobile-card.annual-fee-row {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+  border-color: var(--primary);
+  background: var(--primary-soft);
 }
 
 .transaction-mobile-heading,
@@ -101,7 +101,7 @@
   padding: 8px 0 4px;
 }
 
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .transaction-mobile-card .ant-card-body {
     padding: 14px;
   }
@@ -198,7 +198,7 @@
 .transaction-due-today { color: var(--danger); }
 .transaction-due-soon { color: var(--warning); }
 .transaction-due-later { color: var(--text-secondary); font-weight: 400; }
-@media(max-width:1023px) {
+@media (width < 1024px) {
   .transaction-context-actions { flex-wrap: wrap; justify-content: flex-end; }
   .transaction-context-actions > .ant-btn { min-height: 44px; }
   .transaction-context { padding: 16px; gap: 14px; }

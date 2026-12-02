@@ -45,7 +45,7 @@ async function withPage(width, mode, skin, run) {
 try {
   await withPage(1440, 'light', 'modern', async ({ page, visit, save }) => {
     await visit('/'); await expect(page.locator('.trend-wrap canvas')).toBeVisible();
-    await expect(page.locator('.dashboard-list-item').first()).toBeVisible();
+    await expect(page.getByRole('region', { name: '待还与待办' }).locator('.dm-todo-row').first()).toBeVisible();
     await save('dashboard-desktop.png');
     await visit('/bills'); await expect(page.locator('.agenda-totals')).toContainText('4,123.40');
     await save('bill-center-desktop.png');
@@ -65,10 +65,24 @@ try {
   });
 
   await withPage(390, 'light', 'modern', async ({ page, visit, save }) => {
-    await visit('/'); await expect(page.locator('.mobile-todo-card').first()).toBeVisible();
+    await visit('/');
+    await expect(page.getByRole('region', { name: '待还与待办' }).locator('.dm-todo-row').first()).toBeVisible();
     await expect(page.locator('.trend-wrap canvas')).toBeVisible();
+    // 校验手机端无横向溢出且每行还款操作按钮不低于 44px、不越过卡片右边界
+    const aligned = await page.getByRole('region', { name: '待还与待办' }).locator('.dm-todo-row').evaluateAll(rows => rows.every(row => {
+      const button = row.querySelector('.ant-btn');
+      if (!(button instanceof HTMLButtonElement)) return true;
+      const action = button.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      return action.right <= bounds.right + 1 && button.offsetHeight >= 44;
+    }));
+    assert.ok(aligned, '手机待还操作按钮应满足 44px 触控高度且不超出卡片右缘');
     await save('dashboard-mobile.png');
     await visit('/bills'); await expect(page.locator('.agenda-totals')).toContainText('4,123.40');
+    const billsNavFits = await page.locator('.agenda-navigation .ant-btn').evaluateAll(btns =>
+      btns.every(b => b.scrollWidth <= b.clientWidth + 1),
+    );
+    assert.ok(billsNavFits, '手机账单中心工具栏按钮文字不得横向截断溢出');
     await save('bill-center-mobile.png');
     await visit('/transactions?billId=101'); await expect(page.locator('.transaction-mobile-card').first()).toBeVisible();
     await save('transactions-mobile.png');

@@ -60,5 +60,34 @@ describe('未完善占位卡协调', () => {
       },
     };
     expect((await reconcileUnfinishedPlaceholderCards(db as never)).hiddenCardIds).toEqual([]);
+    expect(db.card.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('持卡人姓名冲突或仍持有未结清账单的占位卡不自动隐藏', async () => {
+    const dbHolderConflict = {
+      card: {
+        findMany: vi.fn().mockResolvedValue([
+          card({ id: 519, holderName: '王五' }),
+          card({ id: 31, cardLast4: '1765', displayLast4: '1765', holderName: '张三' }),
+        ]),
+        updateMany: vi.fn(),
+      },
+      bill: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+    expect((await reconcileUnfinishedPlaceholderCards(dbHolderConflict as never)).hiddenCardIds).toEqual([]);
+    expect(dbHolderConflict.card.updateMany).not.toHaveBeenCalled();
+
+    const dbHasUnpaid = {
+      card: {
+        findMany: vi.fn().mockResolvedValue([
+          card({ id: 519, holderName: null }),
+          card({ id: 31, cardLast4: '1765', displayLast4: '1765', holderName: '张三' }),
+        ]),
+        updateMany: vi.fn(),
+      },
+      bill: { findMany: vi.fn().mockResolvedValue([{ cardId: 519 }]) },
+    };
+    expect((await reconcileUnfinishedPlaceholderCards(dbHasUnpaid as never)).hiddenCardIds).toEqual([]);
+    expect(dbHasUnpaid.card.updateMany).not.toHaveBeenCalled();
   });
 });

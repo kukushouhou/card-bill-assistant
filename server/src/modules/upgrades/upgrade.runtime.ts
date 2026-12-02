@@ -39,13 +39,27 @@ export async function waitForBusinessWrites(): Promise<void> {
   await new Promise<void>((resolve) => idleWaiters.add(resolve));
 }
 
+const noticeSettings = new Map([
+  ['/settings/overdue-basis', 'overdue-basis-notice-v1'],
+]);
 
 /**
  * 挂载在业务 API 之前：可选迁移等待期间正常放行；必选等待和执行期间禁止业务写入，允许只读查询。
  */
-export function upgradeBusinessGate(req: Request, res: Response, next: NextFunction): void {
+export async function upgradeBusinessGate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const writeLike = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-  if (isUpgradeBusinessBlocked() && writeLike) {
+  // 混合计划中，notice 需要先保存所选设置，随后才能提交整份计划的决定。
+  const noticeKey = req.method === 'PUT' ? noticeSettings.get(req.path) : undefined;
+  let noticeSetting = false;
+  if (runtimeState.mode === 'required_wait' && runtimeState.planId != null && noticeKey) {
+    const planId = runtimeState.planId;
+    const { prisma } = await import('../../lib/prisma');
+    const pending = await prisma.upgradeTask.findFirst({ where: {
+      planId, key: noticeKey, mode: 'notice', status: 'awaiting_decision',
+    }, select: { id: true } });
+    noticeSetting = !!pending && runtimeState.mode === 'required_wait' && runtimeState.planId === planId;
+  }
+  if (isUpgradeBusinessBlocked() && writeLike && !noticeSetting) {
     res.status(503).json({ error: '系统正在处理版本升级，完成后即可继续操作' });
     return;
   }

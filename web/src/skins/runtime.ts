@@ -1,7 +1,7 @@
 import { theme, type ThemeConfig } from 'antd';
 import type { SkinDescriptor, SkinTokens, SkinVariant } from './types';
 
-export function skinTheme(tokens: SkinTokens, dark: boolean): ThemeConfig {
+export function skinTheme(tokens: SkinTokens, dark: boolean, reducedMotion = false): ThemeConfig {
   return {
     algorithm: (seed, map) => ({
       ...(dark ? theme.darkAlgorithm : theme.defaultAlgorithm)(seed, map),
@@ -19,7 +19,7 @@ export function skinTheme(tokens: SkinTokens, dark: boolean): ThemeConfig {
       colorBorder: tokens.border, colorBorderSecondary: tokens.border,
       colorError: tokens.danger, colorSuccess: tokens.success, colorWarning: tokens.warning,
       fontFamily: tokens.fontFamily, fontSize: tokens.fontSize, borderRadius: tokens.radius,
-      borderRadiusLG: tokens.radius + 4, controlHeight: tokens.controlHeight,
+      borderRadiusLG: tokens.radius + 4, controlHeight: tokens.controlHeight, ...(reducedMotion ? { motion: false } : {}),
     },
     components: { Button: { primaryColor: dark ? tokens.background : '#ffffff' }, Menu: { itemSelectedColor: dark ? tokens.text : tokens.primary, itemSelectedBg: tokens.primarySoft } },
   };

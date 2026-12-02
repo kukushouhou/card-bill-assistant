@@ -120,9 +120,15 @@ for (const skin of ['modern', 'warm-ledger']) for (const mode of ['light', 'dark
       await expect(summary.locator('.agenda-summary-notes li').filter({ hasText: '未取得账单' }).locator('.agenda-summary-notice-count')).toHaveText('1 笔');
       await expect(summary.locator('.agenda-summary-notes li').filter({ hasText: '金额待填写' }).locator('.agenda-summary-notice-count')).toHaveText('1 笔');
       if (width < 1024) {
-        const buttons = await page.locator('.agenda-navigation button').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().toJSON()));
+        const buttons = await page.locator('.agenda-navigation button').evaluateAll(elements => elements.map(element => ({
+          ...element.getBoundingClientRect().toJSON(),
+          fits: element.scrollWidth <= element.clientWidth + 1,
+        })));
         expect(Math.max(...buttons.map(box => box.y)) - Math.min(...buttons.map(box => box.y))).toBeLessThan(1);
-        for (const button of buttons) expect(Math.round(button.height * 100) / 100).toBeGreaterThanOrEqual(44);
+        for (const button of buttons) {
+          expect(Math.round(button.height * 100) / 100).toBeGreaterThanOrEqual(44);
+          expect(button.fits).toBe(true);
+        }
       }
       if (width >= 1024) {
         const starts = await page.locator('.agenda-period').evaluateAll(elements => elements.map(element => {

@@ -3,7 +3,9 @@ import { cycleRuleKey } from './card-groups';
 
 const PLACEHOLDER_TAILS = new Set(['----', '0000']);
 
-type CardStore = Pick<Prisma.TransactionClient, 'card'>;
+type CardStore = Pick<Prisma.TransactionClient, 'card'> & {
+  bill?: Pick<Prisma.TransactionClient['bill'], 'findMany'>;
+};
 
 interface ReconcileOptions {
   bankNames?: string[];
@@ -27,6 +29,7 @@ export async function findUnfinishedPlaceholderCardIds(
       bankName: true,
       cardLast4: true,
       displayLast4: true,
+      holderName: true,
       statementDay: true,
       dueRule: true,
       dueDay: true,
@@ -34,20 +37,39 @@ export async function findUnfinishedPlaceholderCardIds(
     },
   });
 
-  const realCycleKeys = new Set(
-    cards
-      // 展示尾号已是四位数字即具有真实卡身份；包含真实 0000 和用户已完善的 ---- 档案。
-      .filter((card) => /^\d{4}$/.test(card.displayLast4))
-      .map((card) => cycleRuleKey(card)),
-  );
-  return cards
-    .filter((card) => (
-      PLACEHOLDER_TAILS.has(card.cardLast4)
-      && card.displayLast4 === '----'
-      && realCycleKeys.has(cycleRuleKey(card))
-    ))
+  const realByCycle = new Map<string, Array<{ holderName: string | null }>>();
+  for (const card of cards) {
+    // 展示尾号已是四位数字即具有真实卡身份；包含真实 0000 和用户已完善的 ---- 档案。
+    if (!/^\d{4}$/.test(card.displayLast4)) continue;
+    const key = cycleRuleKey(card);
+    const list = realByCycle.get(key) ?? [];
+    list.push({ holderName: card.holderName ?? null });
+    realByCycle.set(key, list);
+  }
+
+  const candidateIds = cards
+    .filter((card) => {
+      if (!PLACEHOLDER_TAILS.has(card.cardLast4) || card.displayLast4 !== '----') return false;
+      const realList = realByCycle.get(cycleRuleKey(card));
+      if (!realList || realList.length === 0) return false;
+      const ph = card.holderName?.trim() || '';
+      return realList.some((real) => {
+        const rh = real.holderName?.trim() || '';
+        return !ph || !rh || ph === rh;
+      });
+    })
     .map((card) => card.id)
     .sort((a, b) => a - b);
+
+  if (candidateIds.length === 0 || !db.bill?.findMany) return candidateIds;
+
+  // 仍承载未结清账单的 ---- 档案不能隐藏，否则该笔未还账单会从提醒、待办与账单列表中隐身
+  const unpaidBills = await db.bill.findMany({
+    where: { cardId: { in: candidateIds }, paidStatus: { not: 'paid' } },
+    select: { cardId: true },
+  });
+  const hasUnpaidIds = new Set((unpaidBills ?? []).map((row) => row.cardId));
+  return candidateIds.filter((id) => !hasUnpaidIds.has(id));
 }
 
 /**

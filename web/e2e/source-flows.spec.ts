@@ -17,8 +17,8 @@ test('桌面试解析第二页查看原文后仍停在第二页', async ({ page 
 
 test('手机退出历史拉取后可从全局任务入口重开同一进度', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/email');
-  await page.getByRole('button', { name: '拉取历史', exact: true }).click();
-  await page.getByRole('button', { name: '开始历史拉取', exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByRole('button', { name: '拉取完整历史邮件', exact: true }).click();
   const progress = page.locator('section[aria-label="历史拉取进度"]'); await expect(progress.getByText(/33.3%/)).toBeVisible();
   await progress.getByRole('button', { name: '返回邮箱绑定', exact: true }).click();
   await expect(progress).toHaveCount(0); await page.locator('.mobile-history-task-bar').click();

@@ -199,7 +199,7 @@
   min-height: 40px;
 }
 
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .custom-reminder-form-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;

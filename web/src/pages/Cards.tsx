@@ -1551,6 +1551,8 @@ export default function Cards() {
   const [secretPendingCardIds, setSecretPendingCardIds] = useState<Set<number>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [q, setQ] = useViewState('cards:query', '');
+  const [transientQ, setTransientQ] = useState<string | null>(null);
+  const activeQuery = transientQ ?? q;
   const [sortKey, setSortKey] = useViewState<SortKey>('cards:sort', 'bank');
   const [mobileSortOpen, setMobileSortOpen] = useState(false);
   const [page, setPage] = useViewState('cards:page', 1);
@@ -1646,17 +1648,17 @@ export default function Cards() {
 
   const hitGroupMap = useMemo(() => {
     const map = new Map<string, CardRow[]>();
-    const needle = q.trim();
+    const needle = activeQuery.trim();
     if (!needle) return map;
     for (const g of groups) {
       const hits = g.cards.filter((c) => matchCard(c, needle));
       if (hits.length > 0) map.set(g.key, hits);
     }
     return map;
-  }, [groups, q]);
+  }, [activeQuery, groups]);
 
   const viewItems: ViewItem[] = useMemo(() => {
-    const needle = q.trim();
+    const needle = activeQuery.trim();
     if (!needle) return sortedGroups.map((g) => ({ group: g, displayCard: g.main }));
     const items: ViewItem[] = [];
     for (const g of sortedGroups) {
@@ -1665,7 +1667,7 @@ export default function Cards() {
       items.push({ group: g, displayCard: businessCoverOf(g.cards, () => pickCoverCard(hits)) });
     }
     return items;
-  }, [sortedGroups, hitGroupMap, q]);
+  }, [activeQuery, sortedGroups, hitGroupMap]);
 
   /** 弹窗数据随 rows 刷新（设为优先展示/编辑后保持打开且状态最新） */
   const groupModal = useMemo(
@@ -1673,21 +1675,35 @@ export default function Cards() {
     [groupModalKey, groups],
   );
 
-  /** 首页信用卡待办通过临时路由状态打开手机卡片详情，消费后立即清除，硬刷新不重放。 */
+  /** 首页卡片入口通过临时路由状态定位卡片（手机开详情/套卡，桌面多卡开套卡弹窗、单卡聚焦筛选），消费后立即清除；再次从侧栏点击进入时自动解除临时单卡筛选。 */
   useEffect(() => {
-    if (!isMobile || rows.length === 0) return;
-    const state = (location.state ?? {}) as { mobileCardId?: number; [key: string]: unknown };
+    const state = (location.state ?? {}) as { mobileCardId?: number; __clearedMobileCard?: boolean; [key: string]: unknown };
     const cardId = state.mobileCardId;
-    if (!Number.isInteger(cardId) || !cardId) return;
+    if (!Number.isInteger(cardId) || !cardId) {
+      if (!state.__clearedMobileCard) {
+        setTransientQ(null);
+      }
+      return;
+    }
+    if (rows.length === 0) return;
     const targetGroup = groups.find((group) => group.cards.some((card) => card.id === cardId));
     if (targetGroup) {
-      setGroupDetailCardId(cardId);
-      setGroupModalKey(targetGroup.key);
+      if (isMobile) {
+        setGroupDetailCardId(cardId);
+        setGroupModalKey(targetGroup.key);
+      } else if (targetGroup.cards.length > 1) {
+        setGroupDetailCardId(cardId);
+        setGroupModalKey(targetGroup.key);
+      } else {
+        const card = targetGroup.cards[0]!;
+        setTransientQ(card.displayLast4 !== '----' ? card.displayLast4 : card.bankName);
+        setPage(1);
+      }
     }
-    const nextState = { ...state };
+    const nextState = { ...state, __clearedMobileCard: true };
     delete nextState.mobileCardId;
     navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState });
-  }, [groups, isMobile, location.pathname, location.search, location.state, navigate, rows.length]);
+  }, [groups, isMobile, location.key, location.pathname, location.search, location.state, navigate, rows.length]);
 
   /** 单卡手机详情没有桌面对应物；跨到桌面时关闭。多卡仍映射到既有套卡弹窗。 */
   useEffect(() => {
@@ -2252,8 +2268,9 @@ export default function Cards() {
             <div className="cards-mobile-controls">
               <SearchBar
                 placeholder="搜索银行、尾号或别名"
-                value={q}
+                value={activeQuery}
                 onChange={(value) => {
+                  setTransientQ(null);
                   setQ(value);
                   setPage(1);
                 }}
@@ -2305,7 +2322,7 @@ export default function Cards() {
                 新增卡片
               </Button>
             </Empty>
-          ) : q.trim() !== '' && viewItems.length === 0 ? (
+          ) : activeQuery.trim() !== '' && viewItems.length === 0 ? (
             <Empty description="未找到匹配的卡片" className="cards-mobile-empty" />
           ) : (
             mobileScrollParent ? (
@@ -2349,12 +2366,13 @@ export default function Cards() {
             allowClear
             prefix={<SearchOutlined />}
             placeholder="搜索尾号、银行、别名或持卡人"
-            value={q}
+            value={activeQuery}
             onChange={(event) => {
+              setTransientQ(null);
               setQ(event.target.value);
               setPage(1);
             }}
-            style={{ width: 240 }}
+            style={{ width: 276 }}
           />
           <Select<SortKey>
             aria-label="卡片排序方式"
@@ -2404,7 +2422,7 @@ export default function Cards() {
         </div>
       ) : rows.length === 0 ? (
         <Empty description="暂无卡片，绑定邮箱同步账单或手动新增" style={{ padding: '48px 0' }} />
-      ) : rows.length > 0 && q.trim() !== '' && viewItems.length === 0 ? (
+      ) : rows.length > 0 && activeQuery.trim() !== '' && viewItems.length === 0 ? (
         <Empty description="未找到匹配的卡片" style={{ padding: '48px 0' }} />
       ) : (
         <Row gutter={[16, 16]}>

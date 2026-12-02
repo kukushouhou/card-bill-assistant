@@ -1,6 +1,8 @@
 import type { Prisma } from '../../generated/prisma/client';
 import { ApiError } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
+import { recomputePrimary } from '../../lib/card-groups';
+import { runOccurrenceJob } from '../../jobs/occurrence-job';
 import { waitForScheduledJobs } from '../../jobs/scheduler';
 import { APP_VERSION } from '../../version';
 import {
@@ -13,6 +15,7 @@ import {
 import type { MigrationInspection, MigrationMode, VersionMigration } from './migration.types';
 import {
   getUpgradeRuntimeState,
+  isUpgradeBusinessBlocked,
   setUpgradeRuntimeState,
   waitForBusinessWrites,
   type UpgradeRuntimeMode,
@@ -186,9 +189,10 @@ async function planView(planId: number): Promise<UpgradePlanView | null> {
 
 /** 明确邮箱失败才展示原邮箱配置；不返回授权码，不按一条普通邮件错误猜测邮箱故障。 */
 async function failedMailboxes(plan: { status: string; tasks: Array<{ id: number; status: string }> }) {
-  if (plan.status !== 'failed') return [];
+  const failedTaskIds = plan.tasks.filter((task) => task.status === 'failed').map((task) => task.id);
+  if (plan.status !== 'failed' && failedTaskIds.length === 0) return [];
   const rows = await prisma.upgradeTaskItem.findMany({
-    where: { taskId: { in: plan.tasks.filter(task => task.status === 'failed').map(task => task.id) }, status: 'failed' },
+    where: { taskId: { in: failedTaskIds }, status: 'failed' },
     select: { payload: true },
   });
   const ids = [...new Set(rows.flatMap(row => {
@@ -298,8 +302,14 @@ async function createOrAttachTask(
     payload: inspection.payload,
     total: inspection.total,
   };
-  if (existing) return tx.upgradeTask.update({ where: { id: existing.id }, data: metadata });
-  return tx.upgradeTask.create({ data: { ...metadata, status: 'awaiting_decision' } });
+  if (existing) {
+    const existingItemCount = (await tx.upgradeTaskItem?.count?.({ where: { taskId: existing.id } })) ?? 0;
+    const nextMetadata = existingItemCount > 0 ? { ...metadata, total: existing.total } : metadata;
+    const updated = await tx.upgradeTask.update({ where: { id: existing.id }, data: nextMetadata });
+    return updated ?? ({ ...existing, ...nextMetadata } as typeof existing);
+  }
+  const created = await tx.upgradeTask.create({ data: { ...metadata, status: 'awaiting_decision' } });
+  return created ?? ({ ...metadata, status: 'awaiting_decision' } as NonNullable<typeof existing>);
 }
 
 /** 启动时只读盘点完整版本区间；存在交互迁移时不执行任何数据迁移。 */
@@ -327,12 +337,14 @@ export async function initializeUpgradeState(installed: boolean): Promise<Upgrad
   await ignoreTasksPastCursor(cursor);
 
   let existingPlan = await activePlan();
+  let supersededPlanId: number | null = null;
   // 新补救项接替旧迁移时重建计划；旧任务及明细保留，其他任务复用原决定和进度。
   if (existingPlan && compareVersions(existingPlan.toVersion, APP_VERSION) < 0) {
     const oldKeys = new Set(existingPlan.tasks.map((task) => task.key));
     const replaced = applicableMigrations(cursor, APP_VERSION)
       .some((migration) => migration.supersedes?.some((key) => oldKeys.has(key)));
     if (replaced) {
+      supersededPlanId = existingPlan.id;
       await prisma.upgradePlan.update({
         where: { id: existingPlan.id }, data: { status: 'superseded', error: null, finishedAt: new Date() },
       });
@@ -343,14 +355,47 @@ export async function initializeUpgradeState(installed: boolean): Promise<Upgrad
     existingPlan = await reconcilePlanModes(existingPlan);
     const taskStates = existingPlan.tasks.map((task) => task.status);
     if (existingPlan.status === 'failed' || taskStates.includes('failed')) {
-      setUpgradeRuntimeState({ mode: 'failed', planId: existingPlan.id, message: existingPlan.error });
+      // 若所有子任务均已终结（无子任务失败），说明上次为计划级瞬时故障，重启时自动恢复执行
+      if (!taskStates.includes('failed') && decisionsComplete(existingPlan.tasks)) {
+        await prisma.upgradePlan.update({
+          where: { id: existingPlan.id },
+          data: { status: 'executing', startedAt: existingPlan.startedAt ?? new Date(), error: null },
+        });
+        setUpgradeRuntimeState({ mode: 'executing', planId: existingPlan.id, message: null });
+        return { runtimeMode: 'executing', shouldResumeExecution: true };
+      }
+      const resolvedError = existingPlan.error ?? existingPlan.tasks.find((t) => t.status === 'failed')?.error ?? null;
+      if (existingPlan.status !== 'failed') {
+        await prisma.upgradePlan.update({
+          where: { id: existingPlan.id },
+          data: { status: 'failed', error: resolvedError },
+        });
+      }
+      setUpgradeRuntimeState({ mode: 'failed', planId: existingPlan.id, message: resolvedError });
       return { runtimeMode: 'failed', shouldResumeExecution: false };
     }
     if (decisionsComplete(existingPlan.tasks)) {
+      if (existingPlan.status !== 'executing') {
+        await prisma.upgradePlan.update({
+          where: { id: existingPlan.id },
+          data: { status: 'executing', startedAt: existingPlan.startedAt ?? new Date(), error: null },
+        });
+      }
       setUpgradeRuntimeState({ mode: 'executing', planId: existingPlan.id, message: null });
       return { runtimeMode: 'executing', shouldResumeExecution: true };
     }
-    const mode = waitingMode(existingPlan);
+    let mode = waitingMode(existingPlan);
+    if (mode !== 'required_wait' && compareVersions(existingPlan.toVersion, APP_VERSION) < 0) {
+      const futureRequired = applicableMigrations(existingPlan.toVersion, APP_VERSION).filter(
+        (migration) => migration.mode === 'required',
+      );
+      for (const migration of futureRequired) {
+        if (await migration.inspect(prisma)) {
+          mode = 'required_wait';
+          break;
+        }
+      }
+    }
     setUpgradeRuntimeState({ mode, planId: existingPlan.id, message: null });
     return { runtimeMode: mode, shouldResumeExecution: false };
   }
@@ -365,6 +410,64 @@ export async function initializeUpgradeState(installed: boolean): Promise<Upgrad
   };
   await prisma.$transaction(async (tx) => {
     await tx.$queryRawUnsafe("SELECT `key` FROM `AppSetting` WHERE `key` = 'installedAt' FOR UPDATE");
+    const concurrentPlan = await tx.upgradePlan.findFirst({
+      where: {
+        status: { in: ['awaiting_decision', 'executing', 'failed'] },
+        ...(supersededPlanId != null ? { id: { not: supersededPlanId } } : {}),
+      },
+      include: { tasks: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (concurrentPlan && concurrentPlan.id !== supersededPlanId) {
+      const taskStates = concurrentPlan.tasks.map((task) => task.status);
+      if (concurrentPlan.status === 'failed' || taskStates.includes('failed')) {
+        if (!taskStates.includes('failed') && decisionsComplete(concurrentPlan.tasks)) {
+          await tx.upgradePlan.update({
+            where: { id: concurrentPlan.id },
+            data: { status: 'executing', startedAt: concurrentPlan.startedAt ?? new Date(), error: null },
+          });
+          setUpgradeRuntimeState({ mode: 'executing', planId: concurrentPlan.id, message: null });
+          initialization = { runtimeMode: 'executing', shouldResumeExecution: true };
+          return;
+        }
+        const resolvedError = concurrentPlan.error ?? concurrentPlan.tasks.find((t) => t.status === 'failed')?.error ?? null;
+        if (concurrentPlan.status !== 'failed') {
+          await tx.upgradePlan.update({
+            where: { id: concurrentPlan.id },
+            data: { status: 'failed', error: resolvedError },
+          });
+        }
+        setUpgradeRuntimeState({ mode: 'failed', planId: concurrentPlan.id, message: resolvedError });
+        initialization = { runtimeMode: 'failed', shouldResumeExecution: false };
+        return;
+      }
+      if (decisionsComplete(concurrentPlan.tasks)) {
+        if (concurrentPlan.status !== 'executing') {
+          await tx.upgradePlan.update({
+            where: { id: concurrentPlan.id },
+            data: { status: 'executing', startedAt: concurrentPlan.startedAt ?? new Date(), error: null },
+          });
+        }
+        setUpgradeRuntimeState({ mode: 'executing', planId: concurrentPlan.id, message: null });
+        initialization = { runtimeMode: 'executing', shouldResumeExecution: true };
+        return;
+      }
+      let mode = waitingMode(concurrentPlan);
+      if (mode !== 'required_wait' && compareVersions(concurrentPlan.toVersion, APP_VERSION) < 0) {
+        const futureRequired = applicableMigrations(concurrentPlan.toVersion, APP_VERSION).filter(
+          (migration) => migration.mode === 'required',
+        );
+        for (const migration of futureRequired) {
+          if (await migration.inspect(tx)) {
+            mode = 'required_wait';
+            break;
+          }
+        }
+      }
+      setUpgradeRuntimeState({ mode, planId: concurrentPlan.id, message: null });
+      initialization = { runtimeMode: mode, shouldResumeExecution: false };
+      return;
+    }
     const latest = await tx.appSetting.findUnique({ where: { key: INSTALLED_VERSION_KEY } });
     const resolved = await resolveVersionCursor(tx, latest?.value ?? null);
     const from = resolved.cursor;
@@ -407,11 +510,31 @@ export async function initializeUpgradeState(installed: boolean): Promise<Upgrad
         startedAt: interactive.length > 0 ? null : new Date(),
       },
     });
+    const attachedTasks = [];
     for (const { migration, inspection } of interactive) {
-      await createOrAttachTask(tx, plan.id, latest?.value ?? null, migration, inspection);
+      attachedTasks.push(await createOrAttachTask(tx, plan.id, latest?.value ?? null, migration, inspection));
     }
 
     if (interactive.length > 0) {
+      const failedAttached = attachedTasks.find((task) => task.status === 'failed');
+      if (failedAttached) {
+        await tx.upgradePlan.update({
+          where: { id: plan.id },
+          data: { status: 'failed', error: failedAttached.error ?? null },
+        });
+        setUpgradeRuntimeState({ mode: 'failed', planId: plan.id, message: failedAttached.error ?? null });
+        initialization = { runtimeMode: 'failed', shouldResumeExecution: false };
+        return;
+      }
+      if (decisionsComplete(attachedTasks)) {
+        await tx.upgradePlan.update({
+          where: { id: plan.id },
+          data: { status: 'executing', startedAt: new Date(), error: null },
+        });
+        setUpgradeRuntimeState({ mode: 'executing', planId: plan.id, message: null });
+        initialization = { runtimeMode: 'executing', shouldResumeExecution: true };
+        return;
+      }
       const mode: UpgradeRuntimeMode = preflightMode === 'required_wait' ? 'required_wait' : 'optional_wait';
       setUpgradeRuntimeState({ mode, planId: plan.id, message: null });
       initialization = { runtimeMode: mode, shouldResumeExecution: false };
@@ -446,7 +569,22 @@ export async function recordInstalledVersion(): Promise<void> {
 }
 
 export async function getUpgradePlan(): Promise<UpgradePlanView | null> {
-  const plan = await activePlan();
+  let plan = await activePlan();
+  // 两段版本计划交接期间，前端收到 null 会结束轮询；等后续盘点完成再返回。
+  if (!plan && activeExecution) {
+    await activeExecution;
+    plan = await activePlan();
+  }
+  // 若中间版本计划已完成但后续版本盘点曾遇瞬时异常，前端查询时自动重试盘点以自愈恢复
+  if (!plan && getUpgradeRuntimeState().mode === 'failed' && getUpgradeRuntimeState().planId === null) {
+    try {
+      const next = await initializeUpgradeState(true);
+      if (next.shouldResumeExecution) void resumeUpgradeExecution();
+      plan = await activePlan();
+    } catch {
+      // 数据库仍不可达时保持 failed 状态，等待下次重试
+    }
+  }
   return plan ? planView(plan.id) : null;
 }
 
@@ -463,12 +601,24 @@ export async function submitUpgradeDecisions(
     }
     const pending = plan.tasks.filter((task) => ['awaiting_decision', 'failed'].includes(task.status));
     const selected = new Map(decisions.map((decision) => [decision.key, decision.action]));
-    if (pending.length === 0 || decisions.length !== pending.length || selected.size !== decisions.length
-      || pending.some((task) => !selected.has(task.key)) || plan.tasks.some((task) => task.status === 'running')) {
-      throw new ApiError(409, '更新项目已变化，请刷新后重新选择');
-    }
     const stored = await tx.appSetting.findUnique({ where: { key: INSTALLED_VERSION_KEY } });
     const { cursor } = await resolveVersionCursor(tx, stored?.value ?? null);
+    const isPlanLevelRetry =
+      plan.status === 'failed' &&
+      pending.length === 0 &&
+      decisions.length === 0 &&
+      !plan.tasks.some((task) => task.status === 'running') &&
+      compareVersions(cursor, plan.toVersion) < 0;
+    if (
+      !isPlanLevelRetry &&
+      (pending.length === 0 ||
+        decisions.length !== pending.length ||
+        selected.size !== decisions.length ||
+        pending.some((task) => !selected.has(task.key)) ||
+        plan.tasks.some((task) => task.status === 'running'))
+    ) {
+      throw new ApiError(409, '更新项目已变化，请刷新后重新选择');
+    }
     // 先校验整批，禁止前项已经保存、后项才发现不能忽略。
     for (const task of pending) {
       if (compareVersions(cursor, task.toVersion) >= 0) throw new ApiError(409, '这项更新已结束，无法再次执行');
@@ -501,55 +651,94 @@ export async function submitUpgradeDecisions(
   return getUpgradePlan();
 }
 
-async function requireActionableTask(key: string) {
-  const task = await prisma.upgradeTask.findUnique({ where: { key }, include: { plan: true } });
-  if (!task || !task.plan) throw new ApiError(404, '迁移任务不存在');
-  if (task.plan.status === 'superseded') throw new ApiError(409, '更新计划已被新版本接替，请刷新后重试');
-  const cursor = await prisma.appSetting.findUnique({ where: { key: INSTALLED_VERSION_KEY } });
-  if (cursor && compareVersions(cursor.value, task.toVersion) >= 0) {
-    throw new ApiError(409, '版本游标已越过该迁移，不能再执行');
+/** 统一在 UpgradePlan 行级锁内完成计划状态、并发任务与版本游标校验，杜绝锁外预检导致的 TOCTOU 覆盖。 */
+async function applySingleTaskDecision(key: string, action: 'approve' | 'ignore'): Promise<UpgradePlanView> {
+  const initial = await prisma.upgradeTask.findUnique({ where: { key }, include: { plan: true } });
+  if (!initial || !initial.plan) throw new ApiError(404, '迁移任务不存在');
+  if (initial.plan.status === 'superseded') throw new ApiError(409, '更新计划已被新版本接替，请刷新后重试');
+  if (action === 'ignore' && !['optional', 'notice'].includes(initial.mode)) {
+    throw new ApiError(400, '必选迁移不允许忽略');
   }
-  if (FINAL_TASK_STATUSES.has(task.status)) throw new ApiError(409, '该迁移已取得最终结果');
-  return task;
+  const planId = initial.planId ?? initial.plan.id;
+  let readyToExecute = false;
+  let waitingState: UpgradeRuntimeMode = 'optional_wait';
+  let waitingMessage: string | null = null;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe('SELECT `id` FROM `UpgradePlan` WHERE `id` = ? FOR UPDATE', planId);
+    const task = await tx.upgradeTask.findUnique({ where: { key }, include: { plan: true } });
+    if (!task || !task.plan) throw new ApiError(404, '迁移任务不存在');
+    if (task.plan.status === 'superseded') throw new ApiError(409, '更新计划已被新版本接替，请刷新后重试');
+    if (action === 'ignore' && !['optional', 'notice'].includes(task.mode)) {
+      throw new ApiError(400, '必选迁移不允许忽略');
+    }
+    if (!['awaiting_decision', 'failed'].includes(task.plan.status)) {
+      throw new ApiError(409, '更新状态已变化，请刷新后重试');
+    }
+    const stored = await tx.appSetting.findUnique({ where: { key: INSTALLED_VERSION_KEY } });
+    const { cursor } = await resolveVersionCursor(tx, stored?.value ?? null);
+    if (compareVersions(cursor, task.toVersion) >= 0) {
+      throw new ApiError(409, '版本游标已越过该迁移，不能再执行');
+    }
+    if (FINAL_TASK_STATUSES.has(task.status)) throw new ApiError(409, '该迁移已取得最终结果');
+    if (task.status === 'running') throw new ApiError(409, '该迁移正在执行');
+
+    const plan = await tx.upgradePlan.findUnique({ where: { id: planId }, include: { tasks: true } });
+    if (!plan || !['awaiting_decision', 'failed'].includes(plan.status)) {
+      throw new ApiError(409, '更新状态已变化，请刷新后重试');
+    }
+    if (plan.tasks.some((candidate) => candidate.status === 'running')) {
+      throw new ApiError(409, '该迁移正在执行');
+    }
+
+    const now = new Date();
+    const ignored = action === 'ignore';
+    await tx.upgradeTask.update({
+      where: { id: task.id },
+      data: {
+        status: ignored ? 'ignored' : 'approved',
+        approvedAt: ignored ? task.approvedAt : now,
+        ignoredAt: ignored ? now : null,
+        error: null,
+        finishedAt: ignored ? now : null,
+      },
+    });
+
+    const nextStatus = ignored ? 'ignored' : 'approved';
+    const nextTasks = plan.tasks.map((candidate) =>
+      candidate.id === task.id || candidate.key === task.key ? { ...candidate, status: nextStatus } : candidate,
+    );
+    if (!decisionsComplete(nextTasks)) {
+      if (plan.status === 'failed' || nextTasks.some((candidate) => candidate.status === 'failed')) {
+        waitingState = 'failed';
+        waitingMessage = plan.error;
+      } else {
+        waitingState = waitingMode(plan);
+      }
+      return;
+    }
+    await tx.upgradePlan.update({
+      where: { id: planId },
+      data: { status: 'executing', startedAt: plan.startedAt ?? now, error: null },
+    });
+    readyToExecute = true;
+  });
+
+  if (readyToExecute) {
+    setUpgradeRuntimeState({ mode: 'executing', planId, message: null });
+    void resumeUpgradeExecution();
+  } else {
+    setUpgradeRuntimeState({ mode: waitingState, planId, message: waitingMessage });
+  }
+  return (await planView(planId))!;
 }
 
 export async function approveUpgradeTask(key: string): Promise<UpgradePlanView> {
-  const task = await requireActionableTask(key);
-  if (task.status === 'running') throw new ApiError(409, '该迁移正在执行');
-  await prisma.upgradeTask.update({
-    where: { id: task.id },
-    data: { status: 'approved', approvedAt: new Date(), ignoredAt: null, error: null, finishedAt: null },
-  });
-  await continueAfterDecision(task.planId!);
-  return (await planView(task.planId!))!;
+  return applySingleTaskDecision(key, 'approve');
 }
 
 export async function ignoreUpgradeTask(key: string): Promise<UpgradePlanView> {
-  const task = await requireActionableTask(key);
-  if (!['optional', 'notice'].includes(task.mode)) throw new ApiError(400, '必选迁移不允许忽略');
-  if (task.status === 'running') throw new ApiError(409, '该迁移正在执行');
-  await prisma.upgradeTask.update({
-    where: { id: task.id },
-    data: { status: 'ignored', ignoredAt: new Date(), error: null, finishedAt: new Date() },
-  });
-  await continueAfterDecision(task.planId!);
-  return (await planView(task.planId!))!;
-}
-
-async function continueAfterDecision(planId: number): Promise<void> {
-  const plan = await prisma.upgradePlan.findUnique({ where: { id: planId }, include: { tasks: true } });
-  if (!plan) throw new ApiError(404, '升级计划不存在');
-  if (!decisionsComplete(plan.tasks)) {
-    const mode = waitingMode(plan);
-    setUpgradeRuntimeState({ mode, planId, message: null });
-    return;
-  }
-  await prisma.upgradePlan.update({
-    where: { id: planId },
-    data: { status: 'executing', startedAt: plan.startedAt ?? new Date(), error: null },
-  });
-  setUpgradeRuntimeState({ mode: 'executing', planId, message: null });
-  void resumeUpgradeExecution();
+  return applySingleTaskDecision(key, 'ignore');
 }
 
 async function executeInteractiveTask(task: NonNullable<Awaited<ReturnType<typeof prisma.upgradeTask.findUnique>>>): Promise<boolean> {
@@ -619,7 +808,13 @@ async function runUpgradePlan(planId: number): Promise<void> {
       const task = await prisma.upgradeTask.findUnique({ where: { key: migration.key } });
       if (!task) {
         if (!(await migration.inspect(prisma))) continue;
-        throw new Error(`迁移 ${migration.key} 在执行前新增了待决策数据，需要重新生成升级计划`);
+        // 等待期间同步进了新邮件导致新增待决策项：接替当前计划并立即重新盘点生成含新任务的计划，避免进入无待决项的死锁失败态
+        await prisma.upgradePlan.update({
+          where: { id: planId },
+          data: { status: 'superseded', error: null, finishedAt: new Date() },
+        });
+        await initializeUpgradeState(true);
+        return;
       }
       if (!(await executeInteractiveTask(task))) {
         const failed = await prisma.upgradeTask.findUnique({ where: { id: task.id } });
@@ -648,20 +843,57 @@ async function runUpgradePlan(planId: number): Promise<void> {
     where: { id: planId },
     data: { status: 'completed', error: null, finishedAt: new Date() },
   });
-  setUpgradeRuntimeState({ mode: 'ready', planId: null, message: null });
+  // 若仍有后续程序版本待盘点，保持 executing 门禁直至下一轮 initializeUpgradeState 完成，杜绝跨阶段空窗
+  if (compareVersions(plan.toVersion, APP_VERSION) >= 0) {
+    setUpgradeRuntimeState({ mode: 'ready', planId: null, message: null });
+  }
 }
 
 export async function resumeUpgradeExecution(): Promise<void> {
   if (activeExecution) return activeExecution;
-  const plan = await activePlan();
-  if (!plan || plan.status !== 'executing') return;
-  activeExecution = runUpgradePlan(plan.id)
-    .catch(async (error) => {
-      const message = (error instanceof Error ? error.message : String(error)).slice(0, 512);
-      await prisma.upgradePlan.update({ where: { id: plan.id }, data: { status: 'failed', error: message } }).catch(() => undefined);
-      setUpgradeRuntimeState({ mode: 'failed', planId: plan.id, message });
-      console.error('[upgrade] 迁移链执行失败:', error);
-    })
-    .finally(() => { activeExecution = null; });
+  let ranAnyPlan = false;
+  activeExecution = (async () => {
+    while (true) {
+      const plan = await activePlan();
+      if (!plan || plan.status !== 'executing') break;
+      ranAnyPlan = true;
+      try {
+        await runUpgradePlan(plan.id);
+      } catch (error) {
+        const message = (error instanceof Error ? error.message : String(error)).slice(0, 512);
+        await prisma.upgradePlan.update({ where: { id: plan.id }, data: { status: 'failed', error: message } }).catch(() => undefined);
+        setUpgradeRuntimeState({ mode: 'failed', planId: plan.id, message });
+        console.error('[upgrade] 迁移链执行失败:', error);
+        break;
+      }
+      // 若执行中途因新增待决策数据已接替并生成了新 executing 计划，继续循环执行
+      if (getUpgradeRuntimeState().mode === 'executing' && compareVersions(plan.toVersion, APP_VERSION) >= 0) {
+        const nextActive = await activePlan();
+        if (nextActive && nextActive.id !== plan.id && nextActive.status === 'executing') {
+          continue;
+        }
+      }
+      // 升级程序时可能还有上一版待确认的计划。完成旧计划后继续盘点剩余版本并自动续跑已就绪任务。
+      if (compareVersions(plan.toVersion, APP_VERSION) < 0 && getUpgradeRuntimeState().mode !== 'failed') {
+        try {
+          const next = await initializeUpgradeState(true);
+          if (next.shouldResumeExecution || getUpgradeRuntimeState().mode === 'executing') {
+            continue;
+          }
+        } catch (error) {
+          const message = (error instanceof Error ? error.message : String(error)).slice(0, 512);
+          setUpgradeRuntimeState({ mode: 'failed', planId: null, message });
+          console.error('[upgrade] 后续版本盘点失败，保留原游标以便重试:', error);
+        }
+      }
+      break;
+    }
+    if (ranAnyPlan && !isUpgradeBusinessBlocked()) {
+      await recomputePrimary().catch((err) => console.error('[cards] 优先显示重算失败:', err));
+      await runOccurrenceJob().catch((err) => console.error('[reminders] 升级后补齐期次失败:', err));
+    }
+  })().finally(() => {
+    activeExecution = null;
+  });
   return activeExecution;
 }

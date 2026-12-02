@@ -193,7 +193,7 @@
   .agenda-workspace .agenda-history-group > .agenda-list { padding: 0; }
   .agenda-history-heading { padding: 16px; min-height: 56px; }
 }
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .agenda-toolbar { gap: 8px; }
   .agenda-toolbar > .ant-segmented { width: 100%; }
   .agenda-settings-launch { margin-left: 0; }
@@ -218,12 +218,17 @@
 
 .agenda-more-sheet { padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); }
 .agenda-more-sheet section { display: grid; gap: 12px; }
-@media(max-width:1023px) {
-  .bill-center .agenda-navigation { display: grid; grid-template-columns: minmax(0, .72fr) repeat(2, minmax(0, 1fr)); }
+@media (width < 1024px) {
+  .bill-center .agenda-navigation { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
   .bill-center .agenda-navigation > .ant-segmented { grid-column: 1 / -1; }
   .bill-center .agenda-navigation .agenda-settings-launch { display: contents; }
   .bill-center .agenda-navigation .ant-space-item { min-width: 0; }
-  .bill-center .agenda-navigation .ant-btn { width: 100%; padding-inline: 8px; font-size: 14px; }
+  .bill-center .agenda-navigation .ant-btn { width: 100%; padding-inline: 10px; font-size: 13.5px; }
+  @media(max-width:375px) {
+    .bill-center .agenda-navigation { gap: 5px; }
+    .bill-center .agenda-navigation .ant-btn { padding-inline: 6px; font-size: 12px; gap: 3px; }
+    .bill-center .agenda-navigation .ant-btn .ant-btn-icon { margin-inline-end: 0; }
+  }
   .bill-center .agenda-toolbar > .ant-segmented .ant-segmented-item { flex: 1 0 auto; }
   .bill-center .agenda-toolbar > .ant-segmented .ant-segmented-item-label { padding-inline: 7px; font-size: 14px; }
 }

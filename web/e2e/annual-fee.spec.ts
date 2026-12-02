@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { AnnualFeeNotice, PagedTransactions } from '../src/api/types';
 import { displayPeriod } from '../src/lib/displayDate';
+import type { SkinDescriptor } from '../src/skins/types';
 
 test.use({ reducedMotion: 'reduce' });
 test.beforeEach(async ({ request }) => {
@@ -10,6 +11,42 @@ test.beforeEach(async ({ request }) => {
 
 const billRow = (page: Page, id: number) => page.locator('[data-row-key="bill:' + id + '"]');
 const summary = (page: Page) => page.getByRole('region', { name: '本账单还款概况' });
+
+for (const skin of ['modern', 'warm-ledger']) for (const mode of ['light', 'dark']) {
+  test(`实际年费跟随皮肤主色 / ${skin} / ${mode}`, async ({ page, request }, testInfo) => {
+    await request.post('/__fixture', { data: { reset: true, dashboardFeeExample: 'single' } });
+    await request.put('/api/skins/active', { data: { id: skin, version: '1.0.0' } });
+    const builtins: SkinDescriptor[] = await (await request.get('/api/skins/builtins')).json();
+    const manifest = builtins.find(item => item.manifest.id === skin)!.manifest;
+    await page.addInitScript(value => localStorage.setItem('appearance.mode', value), mode);
+    await page.goto('/');
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await expect(page.locator('html')).toHaveAttribute('data-skin', skin + '@1.0.0');
+      await expect(page.locator('html')).toHaveAttribute('data-mode', mode);
+      await expect(page.locator(width === 390 ? '.mobile-dashboard' : '.page-desktop')).toBeVisible();
+      const variant = `${width === 390 ? 'mobile' : 'desktop'}-${mode}` as keyof typeof manifest.variants;
+      await expect.poll(() => page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--primary').trim()))
+        .toBe(manifest.variants[variant].tokens.primary);
+      const banner = page.getByRole('status', { name: '已产生年费' });
+      await expect(banner).toContainText('尾号 0988');
+      const primary = await banner.evaluate(el => {
+        const sample = document.createElement('span');
+        sample.style.color = 'var(--primary)';
+        el.append(sample);
+        const color = getComputedStyle(sample).color;
+        sample.remove();
+        return color;
+      });
+      await expect(banner).toHaveCSS('border-left-color', primary);
+      await expect(banner.locator('.annual-fee-notice-icon')).toHaveCSS('color', primary);
+      await expect(banner.locator('.annual-fee-notice-amount')).toHaveCSS('color', primary);
+      await expect(banner.getByRole('button', { name: '确认这笔年费' })).toHaveCSS('background-color', primary);
+      await expect(page.locator('.home-ledger .annual-fee-tag').first()).toHaveCSS('color', primary);
+      await page.screenshot({ path: testInfo.outputPath('annual-fee-' + width + '.png'), animations: 'disabled' });
+    }
+  });
+}
 
 for (const mode of ['light', 'dark']) for (const width of [1440, 1024, 390]) {
   test(`年费标签与交易高亮 ${mode} ${width}`, async ({ page }, testInfo) => {
@@ -47,15 +84,13 @@ for (const mode of ['light', 'dark']) for (const width of [1440, 1024, 390]) {
       await paymentDialog.getByRole('button', { name: '取消', exact: true }).click();
     }
 
-    // 首页待办、未来事项与还款弹窗同样展示年费事实
+    // 实际年费随完整未还清单展示；示例未配置年费日，不应出现预计年费。
     await page.goto('/');
-    // 占位行与真实账单行可能并存（出账日后无账单的卡会生成占位），锁定带年费标签的真实账单行
-    const todoRow = page.locator('.dashboard-list-item').filter({ hasText: '8855' }).filter({ hasText: '含年费' });
-    await expect(todoRow.getByText('含年费 ¥200.00', { exact: true })).toBeVisible();
-    const feeRow = page.locator('.dashboard-list-item, .ant-table-row').filter({ hasText: '年费即将出账' });
-    await expect(feeRow).toBeVisible();
-    await expect(feeRow.getByText('年费', { exact: true })).toBeVisible();
-    await todoRow.getByRole('button', { name: '标记已还', exact: true }).click();
+    const unpaid = page.locator('[id="home-bill:104"]');
+    await expect(unpaid.getByText('含年费 ¥200.00', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: '下次出账与免息期' }).getByText('含年费 ¥200.00', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('下一笔年费出账', { exact: true })).toHaveCount(0);
+    await unpaid.getByRole('button', { name: '标记已还', exact: true }).click();
     if (width < 1024) {
       const flowSummary = page.locator('.mobile-payment-summary');
       await expect(flowSummary.getByText('含年费', { exact: true })).toBeVisible();
@@ -75,9 +110,8 @@ for (const width of [1440, 390]) {
     const data: PagedTransactions = await (await request.get('/api/transactions?billId=104')).json();
     const bill = data.context!;
     const notice: AnnualFeeNotice = {
-      billCount: 1, acknowledgeThroughBillId: 104,
-      items: [{ billId: 104, bankName: bill.bankName, cardTails: [bill.cardLast4], period: bill.period, currency: 'CNY', annualFeeAmount: 200, hasDetails: true }],
-      banks: [{ bankName: bill.bankName, billCount: 1, cardTails: [bill.cardLast4], totalsByCurrency: [{ currency: 'CNY', amount: 200 }] }],
+      billId: 104, chargeKey: 'a'.repeat(64), bankName: bill.bankName, cardTail: bill.cardLast4,
+      period: bill.period, currency: 'CNY', amount: 200,
     };
     // 首页确认沿用独立通知状态；账单与明细继续走实际路由和内存账单。
     let acknowledged = false;
@@ -86,13 +120,13 @@ for (const width of [1440, 390]) {
       await route.fulfill({ response, json: { ...await response.json(), annualFeeNotice: acknowledged ? null : notice } });
     });
     await page.route('**/api/dashboard/annual-fee-notice/acknowledge', async route => {
-      expect(route.request().postDataJSON()).toEqual({ acknowledgeThroughBillId: 104 });
+      expect(route.request().postDataJSON()).toEqual({ billId: 104, chargeKey: notice.chargeKey });
       acknowledged = true;
       await route.fulfill({ json: { ok: true } });
     });
     await page.goto('/');
-    await page.getByRole('status', { name: '年费提醒' }).getByRole('button', { name: '知道了', exact: true }).click();
-    await expect(page.getByRole('status', { name: '年费提醒' })).toHaveCount(0);
+    await page.getByRole('status', { name: '已产生年费' }).getByRole('button', { name: '确认这笔年费', exact: true }).click();
+    await expect(page.getByRole('status', { name: '已产生年费' })).toHaveCount(0);
     expect(acknowledged).toBe(true);
     await page.goto('/bills');
     await expect(billRow(page, 104).getByText('含年费 ¥200.00', { exact: true })).toBeVisible();

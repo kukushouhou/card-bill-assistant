@@ -29,9 +29,28 @@ export function today(): Date {
   return shanghaiMidnight(new Date());
 }
 
+export const MIN_CALENDAR_YEAR = 1970;
+export const MAX_CALENDAR_YEAR = 2200;
+
+/** 校验字符串是否为安全年份区间（1970-2200）内合法且无溢出回跳的 YYYY-MM-DD 日历日期 */
+export function isValidYmd(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const year = Number(s.slice(0, 4));
+  if (year < MIN_CALENDAR_YEAR || year > MAX_CALENDAR_YEAR) return false;
+  const d = new Date(`${s}T00:00:00+08:00`);
+  return !Number.isNaN(d.getTime()) && fmt(d) === s;
+}
+
+/** 校验字符串是否为安全年份区间（1970-2200）内合法的 YYYY-MM 账单期次 */
+export function isValidYm(s: string): boolean {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) return false;
+  const year = Number(s.slice(0, 4));
+  return year >= MIN_CALENDAR_YEAR && year <= MAX_CALENDAR_YEAR;
+}
+
 /** 由 YYYY-MM-DD 字符串构造零点时刻 */
 export function fromYmd(s: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error(`非法日期字符串: ${s}`);
+  if (!isValidYmd(s)) throw new Error(`非法日期字符串: ${s}`);
   return new Date(`${s}T00:00:00+08:00`);
 }
 

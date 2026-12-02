@@ -36,7 +36,7 @@ function isAnnualFeeTransaction(row: TransactionRow): boolean {
 }
 
 function transactionDescription(row: TransactionRow) {
-  return <>{row.statementShared && <Tag>账户共享明细</Tag>}{isAnnualFeeTransaction(row) && <Tag color="red">年费</Tag>}{row.description}</>;
+  return <>{row.statementShared && <Tag>账户共享明细</Tag>}{isAnnualFeeTransaction(row) && <Tag className="annual-fee-tag">年费</Tag>}{row.description}</>;
 }
 
 function hasUsefulOriginalAmount(row: TransactionRow): boolean {

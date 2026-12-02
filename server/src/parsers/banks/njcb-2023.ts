@@ -1,5 +1,5 @@
 import type { BankParser, MailContext, ParsedBill } from '../types';
-import { buildBill, mailText, parseAmount, pick, UNKNOWN_CARD_TAIL } from '../_util';
+import { buildBill, mailText, parseAmount, parseDate, pick, UNKNOWN_CARD_TAIL } from '../_util';
 import { addDays } from '../../lib/dates';
 
 /**
@@ -29,9 +29,8 @@ export const njcb2023Parser: BankParser = {
     // 到期还款日："2024年" "01" "月" "06" "日" 拆行散落（span 去标签后以空白分隔）
     const dueM = text.match(/(\d{4})年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
     if (!dueM) return [];
-    const dueDate = new Date(
-      `${dueM[1]}-${String(dueM[2]).padStart(2, '0')}-${String(dueM[3]).padStart(2, '0')}T00:00:00+08:00`,
-    );
+    const dueDate = parseDate(`${dueM[1]}-${dueM[2]}-${dueM[3]}`);
+    if (!dueDate) return [];
 
     // 应还总额 = 还款日之前的最后一个金额；最低还款 = 还款日之后的第一个金额
     const idx = dueM.index ?? 0;

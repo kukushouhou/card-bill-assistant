@@ -38,7 +38,7 @@ export async function runDailyReminderJob(): Promise<{ pushed: number; skipped: 
   });
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
 
-  await waitForOccurrenceJob();
+  await runOccurrenceJob(new Date(), { force: true });
   if (isUpgradeBusinessBlocked()) return { pushed: 0, skipped: 0, failed: 0 };
   const { now, cardEvents, customEvents } = await collectTodayEvents();
   const all = [

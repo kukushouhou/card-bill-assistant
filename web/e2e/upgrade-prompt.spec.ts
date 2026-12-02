@@ -127,6 +127,66 @@ for (const device of ['desktop', 'mobile'] as const) for (const scenario of scen
   });
 }
 
+for (const [width, appearance] of [[1440, 'light'], [320, 'dark']] as const) {
+  test(`升级选择往返后文字清晰、完整 / ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 844 : 1000 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(value => localStorage.setItem('appearance.mode', value), appearance);
+    const current = { ...makePlan([mail, bill]), fromVersion: '0.4.0', toVersion: '0.4.2' };
+    await page.route('**/api/upgrades', route => route.fulfill({ json: current }));
+    await page.goto('/');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('新选项')).toHaveCount(0);
+    const secondGroup = dialog.getByRole('radiogroup', { name: bill.title });
+    await expect(secondGroup).toBeVisible();
+    // 弹窗入场时两次单独测量可能跨帧，须在同一帧比较两组控件。
+    const boxes = await dialog.locator('.upgrade-decision').evaluateAll(elements =>
+      elements.map(el => ({ x: el.getBoundingClientRect().x, width: el.getBoundingClientRect().width })));
+    expect(boxes).toHaveLength(2);
+    expect(Math.abs(boxes[0].x - boxes[1].x)).toBeLessThan(1);
+    expect(Math.abs(boxes[0].width - boxes[1].width)).toBeLessThan(1);
+    for (const [title, left, right] of [[mail.title, '忽略', '执行'], [bill.title, '忽略', '执行']]) {
+      const group = dialog.getByRole('radiogroup', { name: title });
+      await page.keyboard.press('Tab');
+      await group.focus();
+      const focusFits = await group.evaluate(el => {
+        const body = el.closest<HTMLElement>('.ant-modal-body')!;
+        const rect = el.getBoundingClientRect(), bounds = body.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const scale = bounds.width / body.offsetWidth;
+        const outline = (parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)) * scale;
+        const left = bounds.left + body.clientLeft * scale;
+        return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0
+          && rect.left - outline >= left - 0.5
+          && rect.right + outline <= left + body.clientWidth * scale + 0.5;
+      });
+      expect(focusFits).toBe(true);
+      for (const choice of [left, right, left, right]) {
+        await group.getByText(choice, { exact: true }).click();
+        await expect(group.getByRole('radio', { name: choice })).toBeChecked();
+        const colors = await group.evaluate(el => {
+          const selected = el.querySelector('input:checked')!.closest('label')!;
+          const label = selected.querySelector<HTMLElement>('.ant-segmented-item-label')!;
+          const thumb = el.querySelector('.ant-segmented-thumb');
+          const track = selected.parentElement!.getBoundingClientRect();
+          const labels = el.querySelectorAll('label');
+          return {
+            ink: getComputedStyle(label).color, background: getComputedStyle(selected).backgroundColor,
+            fits: label.scrollWidth <= label.clientWidth + 1, covered: !!thumb && getComputedStyle(thumb).display !== 'none',
+            fillsTrack: Math.abs(labels[0].getBoundingClientRect().left - track.left) < 1
+              && Math.abs(labels[1].getBoundingClientRect().right - track.right) < 1,
+          };
+        });
+        expect(colors.fits).toBe(true);
+        expect(colors.fillsTrack).toBe(true);
+        expect(colors.covered).toBe(false);
+        expect(colors.background).not.toBe('rgba(0, 0, 0, 0)');
+        expect(colors.ink).not.toBe(colors.background);
+      }
+    }
+  });
+}
+
 for (const device of ['desktop', 'mobile'] as const) for (const state of ['normal', 'unavailable', 'uncertain', 'preserved'] as const) {
   test(`工行真实结果组件 ${state} / ${device}`, async ({ page, request }, testInfo) => {
     await page.setViewportSize({ width: device === 'mobile' ? 390 : 1440, height: device === 'mobile' ? 844 : 1000 });

@@ -1,5 +1,5 @@
 import { prisma } from '../../lib/prisma';
-import { buildLedger, type LedgerBillInput, type LedgerCard } from './ledger';
+import { buildLedger, type LedgerBillInput, type LedgerCard, type LedgerRow } from './ledger';
 import { readOverdueBasis } from './paid';
 import { today } from '../../lib/dates';
 
@@ -7,6 +7,35 @@ export interface LedgerScope {
   cardId?: number;
   cardIds?: number[];
   bank?: string;
+}
+
+export interface CardDisplayMeta {
+  id: number;
+  cardLast4: string;
+  displayLast4?: string | null;
+  hidden?: boolean;
+}
+
+/** 统一将台账行的卡尾号归一化为 displayLast4，并在合并账单原承接卡已隐藏时切换到可见关联卡 */
+export function normalizeLedgerRowDisplay(
+  row: LedgerRow,
+  cardById: ReadonlyMap<number, CardDisplayMeta>,
+  billById: ReadonlyMap<number, Pick<LedgerBillInput, 'linkedCardIds'>>,
+): LedgerRow {
+  const linkedIds = row.id == null ? [row.cardId] : billById.get(row.id)?.linkedCardIds ?? [row.cardId];
+  const linkedCards = linkedIds
+    .map((id) => cardById.get(id))
+    .filter((card): card is CardDisplayMeta => card != null);
+  const visibleLinked = linkedCards.filter((card) => !card.hidden);
+  const tailCards = visibleLinked.length > 0 ? visibleLinked : linkedCards;
+  const tails = tailCards.map((card) => card.displayLast4 || card.cardLast4);
+  const owner = cardById.get(row.cardId);
+  const displayOwner = owner && !owner.hidden ? owner : visibleLinked[0] ?? owner;
+  return {
+    ...row,
+    cardLast4: displayOwner?.displayLast4 || displayOwner?.cardLast4 || row.cardLast4,
+    cardTails: tails.length > 0 ? tails : row.cardTails,
+  };
 }
 
 /** 所有新视图共用现有台账规则；这里只整理查询范围与显示资料。 */
@@ -38,11 +67,7 @@ export async function loadLedgerData(scope: LedgerScope = {}, now = today()) {
   const cardById = new Map(allCards.map((card) => [card.id, card]));
   const billById = new Map(ledgerBills.map((bill) => [bill.id, bill]));
   const overdueBasis = await readOverdueBasis(prisma);
-  const rows = buildLedger(scopeCards.map(toCard), allCards.map(toCard), ledgerBills, now, overdueBasis).map((row) => {
-    const linkedIds = row.id == null ? [row.cardId] : billById.get(row.id)?.linkedCardIds ?? [row.cardId];
-    const tails = linkedIds.map((id) => cardById.get(id)).filter((card) => card != null)
-      .map((card) => card.displayLast4 || card.cardLast4);
-    return { ...row, cardLast4: cardById.get(row.cardId)?.displayLast4 || row.cardLast4, cardTails: tails };
-  });
+  const rows = buildLedger(scopeCards.map(toCard), allCards.map(toCard), ledgerBills, now, overdueBasis)
+    .map((row) => normalizeLedgerRowDisplay(row, cardById, billById));
   return { allCards, scopeCards, bills, rows, billById };
 }

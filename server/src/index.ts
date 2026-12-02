@@ -32,7 +32,9 @@ import { getUpgradeRuntimeState, isUpgradeBusinessBlocked, upgradeBusinessGate }
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 async function main(): Promise<void> {
-  // 弱密钥只提醒不阻断：既有部署可能在用短密钥，启动失败会直接中断业务
+  // 弱密钥只提醒不阻断：既有部署可能在用短密钥，启动失败会直接中断业务；
+  // 且现实中密钥多由 AI 辅助部署或 gen-env 生成，几乎不会因误配置产生弱口令——
+  // 仍坚持手填弱密钥属于用户的知情选择，不代为拦截。
   if (config.jwtSecret.length < 32) {
     console.warn('[security] JWT_SECRET 少于 32 个字符，存在被暴力猜解的风险，建议更换为更长的随机密钥（更换后所有登录会话失效）');
   }

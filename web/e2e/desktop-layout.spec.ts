@@ -12,24 +12,26 @@ for (const skin of ['modern', 'warm-ledger']) {
     const directory = '../.ui-fixture/desktop-review/' + skin; await fs.mkdir(directory, { recursive: true });
     for (const width of [1024, 1366, 1920]) {
       await page.setViewportSize({ width, height: 900 }); await page.goto('/');
-      await expect(page.locator('.dash-stat-card')).toHaveCount(4);
-      await expect(page.locator('.dashboard-list-item').first()).toBeVisible();
+      await expect(page.locator('.dm-hero-tile').first()).toBeVisible();
+      await expect(page.locator('.home-ledger .dm-todo-row').first()).toBeVisible();
       await expect(page.locator('.trend-wrap canvas')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       const home = await page.evaluate(() => {
-        const stats = [...document.querySelectorAll('.dash-stat-card')].map(element => element.getBoundingClientRect().toJSON());
-        const panels = [...document.querySelectorAll('.dashboard-desktop-lower-card')].map(element => element.getBoundingClientRect().toJSON());
-        return { stats, panels, chart: document.querySelector('.trend-wrap canvas')!.getBoundingClientRect().toJSON() };
+        const tiles = [...document.querySelectorAll('.dm-hero-tile')].map(element => element.getBoundingClientRect().toJSON());
+        const cols = [...document.querySelectorAll('.dm-masonry-cols > .dm-v-stack')].map(element => element.getBoundingClientRect().toJSON());
+        const shell = document.querySelector('.app-shell-content')!;
+        return {
+          tiles,
+          cols,
+          overflow: shell.scrollWidth - shell.clientWidth,
+          chart: document.querySelector('.trend-wrap canvas')!.getBoundingClientRect().toJSON(),
+        };
       });
-      // 横向放置统计和列表；稀疏内容不再撑成大块空白，走势不能挤走待办。
-      expect(home.stats[1].x).toBeGreaterThan(home.stats[0].x);
-      if (width >= 1280) {
-        expect(new Set(home.stats.map(box => box.y)).size).toBe(1);
-        expect(home.panels[1].x).toBeGreaterThan(home.panels[0].x);
-        expect(home.panels[0].y).toBeLessThan(620);
-      }
-      for (const box of home.stats) expect(box.height).toBeLessThan(200);
-      for (const box of home.panels) expect(box.height).toBeLessThan(500);
+      // 桌面端横向双列排布统计与待办模块，不产生横向溢出，走势图高度紧凑。
+      expect(home.tiles[1].x).toBeGreaterThan(home.tiles[0].x);
+      expect(home.cols.length).toBeGreaterThanOrEqual(2);
+      expect(home.cols[1].x).toBeGreaterThan(home.cols[0].x);
+      expect(home.overflow).toBeLessThanOrEqual(1);
       expect(home.chart.height).toBeLessThanOrEqual(140);
       await page.screenshot({ path: directory + '/home-' + width + '.png', fullPage: true, animations: 'disabled' });
 

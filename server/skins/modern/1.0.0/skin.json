@@ -14,10 +14,11 @@
   "assets": [
     "assets/paper.svg",
     "assets/ledger.svg",
-    "previews/desktop-light-e50376cd6904.png",
-    "previews/desktop-dark-b1bd96364e9b.png",
-    "previews/mobile-light-b728103d9c63.png",
-    "previews/mobile-dark-ad48a2d7a023.png"
+    "assets/ledger-dark.svg",
+    "previews/desktop-light-d3b262760f52.png",
+    "previews/desktop-dark-5c3731ec348d.png",
+    "previews/mobile-light-2039b502194d.png",
+    "previews/mobile-dark-2d53ddb12be0.png"
   ],
   "variants": {
     "desktop-light": {
@@ -92,7 +93,7 @@
         }
       },
       "icons": {
-        "ProfileOutlined": "assets/ledger.svg"
+        "ProfileOutlined": "assets/ledger-dark.svg"
       },
       "decorations": {}
     },
@@ -168,15 +169,15 @@
         }
       },
       "icons": {
-        "ProfileOutlined": "assets/ledger.svg"
+        "ProfileOutlined": "assets/ledger-dark.svg"
       },
       "decorations": {}
     }
   },
   "previews": {
-    "desktop-light": "previews/desktop-light-e50376cd6904.png",
-    "desktop-dark": "previews/desktop-dark-b1bd96364e9b.png",
-    "mobile-light": "previews/mobile-light-b728103d9c63.png",
-    "mobile-dark": "previews/mobile-dark-ad48a2d7a023.png"
+    "desktop-light": "previews/desktop-light-d3b262760f52.png",
+    "desktop-dark": "previews/desktop-dark-5c3731ec348d.png",
+    "mobile-light": "previews/mobile-light-2039b502194d.png",
+    "mobile-dark": "previews/mobile-dark-2d53ddb12be0.png"
   }
 }

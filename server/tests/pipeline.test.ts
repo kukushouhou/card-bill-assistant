@@ -40,6 +40,7 @@ const tx = vi.hoisted(() => ({
     findMany: vi.fn(),
     count: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
 }));
 vi.mock('../src/lib/prisma', () => ({
@@ -163,6 +164,7 @@ describe('applyParsedBill 明细元数据落库', () => {
     vi.clearAllMocks();
     tx.bill.upsert.mockResolvedValue({ id: 101 });
     tx.bill.findMany.mockResolvedValue([]);
+    tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.findUnique.mockResolvedValue(null);
     tx.bill.count.mockResolvedValue(0);
     tx.card.findMany.mockResolvedValue([]);
@@ -374,6 +376,53 @@ describe('applyParsedBill 明细元数据落库', () => {
     expect(tx.bill.update).toHaveBeenCalledWith({ where: { id: 101 }, data: { hasDetails: true } });
   });
 
+  it('原地重解析无官方明细的正式账单时保留并重归并日度明细，同源双币种或乱序不触发 sequence 唯一冲突', async () => {
+    tx.billTransaction.updateMany.mockResolvedValue({ count: 2 });
+    tx.bill.findMany.mockResolvedValue([
+      { id: 101, cardId: 7, period: '2026-08', currency: 'CNY', paidStatus: 'unpaid', paidAt: null, paidAmount: null },
+      { id: 102, cardId: 7, period: '2026-08', currency: 'USD', paidStatus: 'unpaid', paidAt: null, paidAmount: null },
+    ]);
+    tx.bill.upsert
+      .mockResolvedValueOnce({ id: 101 })
+      .mockResolvedValueOnce({ id: 102 });
+    tx.billTransaction.findMany.mockResolvedValue([
+      { id: 911, dailyMailLogId: 500, sequence: 1, billId: null, cardId: 7, cardLast4: '1234', currency: 'CNY' },
+      { id: 910, dailyMailLogId: 500, sequence: 0, billId: null, cardId: 7, cardLast4: '1234', currency: 'USD' },
+    ]);
+
+    await applyParsedBills(65, 'cmb2026', [
+      {
+        ...makeBill(),
+        bankName: '招商银行',
+        currency: 'CNY',
+        cycleStartDate: fromYmd('2026-07-09'),
+        statementDate: fromYmd('2026-08-08'),
+      },
+      {
+        ...makeBill(),
+        bankName: '招商银行',
+        currency: 'USD',
+        amount: 20,
+        cycleStartDate: fromYmd('2026-07-09'),
+        statementDate: fromYmd('2026-08-08'),
+      },
+    ]);
+
+    expect(tx.billTransaction.deleteMany).toHaveBeenCalledWith({
+      where: { billId: 101, dailyMailLogId: null },
+    });
+    expect(tx.billTransaction.update).toHaveBeenNthCalledWith(1, { where: { id: 911 }, data: { sequence: -1 } });
+    expect(tx.billTransaction.update).toHaveBeenNthCalledWith(2, { where: { id: 910 }, data: { sequence: -2 } });
+    expect(tx.billTransaction.update).toHaveBeenNthCalledWith(3, {
+      where: { id: 911 },
+      data: { billId: 101, cardId: 7, sequence: 0 },
+    });
+    expect(tx.billTransaction.update).toHaveBeenNthCalledWith(4, {
+      where: { id: 910 },
+      data: { billId: 102, cardId: 7, sequence: 1 },
+    });
+  });
+
   it('冻结卡收到真实邮件账单时仍入库，且不改写卡片状态', async () => {
     tx.card.findUnique.mockResolvedValue({
       id: 7,
@@ -513,11 +562,31 @@ describe('applyCurrentCycleTransactions 未出账落库', () => {
     });
   });
 
-  it('已转入正式账期的日度来源不会被重复重建', async () => {
-    tx.billTransaction.count.mockResolvedValue(2);
+  it('已转入正式账期的日度来源不会被重复重建，且账单日当天日内消费不误作新账期未出账入库', async () => {
+    tx.billTransaction.count.mockResolvedValueOnce(2);
     const count = await applyCurrentCycleTransactions(88, [], fromYmd('2026-08-08'));
     expect(count).toBe(2);
     expect(tx.billTransaction.deleteMany).not.toHaveBeenCalled();
+    expect(tx.billTransaction.createMany).not.toHaveBeenCalled();
+
+    tx.billTransaction.count.mockResolvedValueOnce(0);
+    const sameStatementDayAfternoon = new Date(fromYmd('2026-08-08').getTime() + 14 * 3_600_000 + 20 * 60_000);
+    const createdSameDay = await applyCurrentCycleTransactions(
+      89,
+      [{
+        bankName: '招商银行',
+        transactions: [{
+          date: '2026/08/08 14:20:00',
+          transactionAt: sameStatementDayAfternoon,
+          description: '账单日当天消费',
+          amount: 58,
+          currency: 'CNY',
+          cardLast4: '2111',
+        }],
+      }],
+      fromYmd('2026-08-08'),
+    );
+    expect(createdSameDay).toBe(0);
     expect(tx.billTransaction.createMany).not.toHaveBeenCalled();
   });
 });
@@ -540,6 +609,7 @@ describe('applyParsedBill 合并账单多卡', () => {
     vi.clearAllMocks();
     tx.bill.upsert.mockResolvedValue({ id: 201 });
     tx.bill.findMany.mockResolvedValue([]);
+    tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.findUnique.mockResolvedValue(null);
     tx.bill.count.mockResolvedValue(0);
     tx.card.findMany.mockResolvedValue([]);
@@ -932,6 +1002,7 @@ describe('applyParsedBill 账户级账单（---- 占位）挂卡规则', () => {
     vi.clearAllMocks();
     tx.bill.upsert.mockResolvedValue({ id: 301 });
     tx.bill.findMany.mockResolvedValue([]);
+    tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.findUnique.mockResolvedValue(null);
     tx.bill.count.mockResolvedValue(0);
     tx.billCard.count.mockResolvedValue(1);
@@ -1007,6 +1078,7 @@ describe('applyParsedBill 按卡尾写入持卡人 + 占位切归属', () => {
     vi.clearAllMocks();
     tx.bill.upsert.mockResolvedValue({ id: 401 });
     tx.bill.findMany.mockResolvedValue([]);
+    tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.findUnique.mockResolvedValue(null);
     tx.bill.count.mockResolvedValue(0);
     tx.card.findMany.mockResolvedValue([]);
@@ -1202,6 +1274,7 @@ describe('applyParsedBill priority 累加', () => {
     vi.clearAllMocks();
     tx.bill.upsert.mockResolvedValue({ id: 501 });
     tx.bill.findMany.mockResolvedValue([]);
+    tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.findUnique.mockResolvedValue(null);
     tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.count.mockResolvedValue(0);
@@ -1435,6 +1508,7 @@ describe('applyParsedBill 户级零账单（billScope account）', () => {
     vi.clearAllMocks();
     tx.bill.upsert.mockResolvedValue({ id: 601 });
     tx.bill.findMany.mockResolvedValue([]);
+    tx.bill.findFirst.mockResolvedValue(null);
     tx.bill.findUnique.mockResolvedValue(null);
     tx.bill.count.mockResolvedValue(0);
     tx.billCard.count.mockResolvedValue(1);
@@ -1590,5 +1664,471 @@ describe('applyParsedBill 户级零账单（billScope account）', () => {
     expect(zeroUpsert(8)).toBeDefined();
     expect(upsertCalls().filter((call) => call.where.cardId_period_currency.cardId === 8 && call.create?.source === 'auto-none')).toHaveLength(1);
     expect(upsertCalls().filter((call) => call.where.cardId_period_currency.cardId === 7 && call.create?.source === 'email')).toHaveLength(2);
+  });
+
+  it('原地重同步往期历史账单时：若同户已有更新账期账单，既不回退规则也不回填历史 auto-none 零账单', async () => {
+    tx.card.findMany.mockResolvedValue(householdCards());
+    tx.bill.findFirst.mockResolvedValue({ id: 999 });
+    await applyParsedBill(120, 'cmb2026', makeCmbBill({
+      period: '2024-05',
+      statementDate: fromYmd('2024-05-10'),
+      dueDate: fromYmd('2024-05-30'),
+    }));
+
+    expect(tx.card.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ statementDay: 10 }) }),
+    );
+    expect(tx.card.updateMany).not.toHaveBeenCalled();
+    expect(zeroUpsert(8)).toBeUndefined();
+  });
+
+  it('原地重解析已隐藏占位卡或手机信用卡的历史邮件时不触发 P2002 且保留占位卡原历史归属', async () => {
+    // 1. 已隐藏 ---- 占位卡的历史邮件重解析：不迁移到真实卡、不调用 card.create 触发 P2002
+    tx.bill.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+      if ('mailLogId' in where) {
+        return [{ id: 501, cardId: 9, period: '2024-06', currency: 'CNY', paidStatus: 'paid', paidAt: fromYmd('2024-06-23'), paidAmount: 300 }];
+      }
+      return [];
+    });
+    tx.card.findUnique.mockResolvedValue({
+      id: 9,
+      bankName: '南京银行',
+      cardLast4: '----',
+      displayLast4: '----',
+      hidden: true,
+      holderName: '张三',
+      statementDay: 12,
+      dueRule: 'offset',
+      dueDay: null,
+      dueOffsetDays: 25,
+      annualFeeDate: null,
+      annualFeeDateManual: false,
+    });
+    tx.card.findMany.mockResolvedValue([
+      {
+        id: 20,
+        bankName: '南京银行',
+        cardLast4: '2039',
+        displayLast4: '2039',
+        hidden: false,
+        holderName: '张三',
+        statementDay: 15,
+        dueRule: 'offset',
+        dueDay: null,
+        dueOffsetDays: 20,
+      },
+    ]);
+    await applyParsedBill(121, 'njcb2023', {
+      bankName: '南京银行',
+      cardLast4: '----',
+      amount: 300,
+      currency: 'CNY',
+      statementDate: fromYmd('2024-06-12'),
+      dueDate: fromYmd('2024-07-07'),
+      period: '2024-06',
+    });
+    expect(tx.card.create).not.toHaveBeenCalled();
+    expect(upsertCalls()[0]!.where.cardId_period_currency.cardId).toBe(9);
+
+    // 2. 已隐藏手机信用卡在早期账单重解析时走 CardAlias 归入主卡，不重新 create 同卡尾触发 P2002
+    vi.clearAllMocks();
+    tx.bill.upsert.mockResolvedValue({ id: 605 });
+    tx.bill.findMany.mockResolvedValue([]);
+    tx.billCard.count.mockResolvedValue(0);
+    tx.card.findUnique.mockImplementation(async ({ where }: { where: { bankName_cardLast4: { cardLast4: string } } }) => {
+      if (where.bankName_cardLast4.cardLast4 === '5888') {
+        return { id: 7, holderName: '张三', statementDay: 5, dueRule: 'offset', dueDay: null, dueOffsetDays: 18, hidden: false, annualFeeDate: null, annualFeeDateManual: false };
+      }
+      if (where.bankName_cardLast4.cardLast4 === '9999') {
+        return { id: 30, holderName: '张三', statementDay: 5, dueRule: 'offset', dueDay: null, dueOffsetDays: 18, hidden: true, annualFeeDate: null, annualFeeDateManual: false };
+      }
+      return null;
+    });
+    tx.cardAlias.findUnique.mockResolvedValue({ type: 'mobile', primaryCardId: 7 });
+    await applyParsedBill(122, 'icbc2026', {
+      bankName: '工商银行',
+      cardLast4: '5888',
+      cardLast4s: ['5888', '9999'],
+      amount: 88,
+      currency: 'CNY',
+      statementDate: fromYmd('2025-01-05'),
+      dueDate: fromYmd('2025-01-23'),
+      period: '2025-01',
+      transactions: [{ date: '01-02', description: '快捷支付', amount: 88, currency: 'CNY', cardLast4: '9999' }],
+    });
+    expect(tx.card.create).not.toHaveBeenCalled();
+    expect(tx.billTransaction.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ cardId: 7, cardLast4: '5888', sourceCardLast4: '9999' })],
+    });
+  });
+
+  it('无卡号新账单在隐藏占位卡存在且跨大小月偏移变化时挂回同出账日可见真卡，绝不埋入隐藏卡或生成假无需还款', async () => {
+    tx.card.findUnique.mockResolvedValue({
+      id: 9,
+      bankName: '浦发银行',
+      cardLast4: '----',
+      displayLast4: '----',
+      hidden: true,
+      holderName: '张三',
+      statementDay: 19,
+      dueRule: 'offset',
+      dueDay: null,
+      dueOffsetDays: 20,
+      annualFeeDate: null,
+      annualFeeDateManual: false,
+    });
+    tx.card.findMany.mockResolvedValue([
+      {
+        id: 25,
+        bankName: '浦发银行',
+        cardLast4: '1234',
+        displayLast4: '1234',
+        hidden: false,
+        status: 'active',
+        isPrimary: true,
+        holderName: '张三',
+        currency: 'CNY',
+        businessRole: 'standalone',
+        businessPrimaryId: null,
+        statementDay: 19,
+        dueRule: 'offset',
+        dueDay: null,
+        dueOffsetDays: 20,
+        annualFeeDate: null,
+        annualFeeDateManual: false,
+      },
+    ]);
+    await applyParsedBill(123, 'spdb2026', {
+      bankName: '浦发银行',
+      cardLast4: '----',
+      holderName: '张三',
+      amount: 5000,
+      currency: 'CNY',
+      // 30天小月：19日出账、次月8日还款（相差19天，与原 offset+20 差1天）
+      statementDate: fromYmd('2026-11-19'),
+      dueDate: fromYmd('2026-12-08'),
+      period: '2026-11',
+    });
+
+    expect(upsertCalls()[0]!.where.cardId_period_currency.cardId).toBe(25);
+    expect(zeroUpsert(25)).toBeUndefined();
+  });
+
+  it('历史补拉早于 relationDate 且无 business 结构的账单时仍识别已知手机虚拟卡，不误建可见卡片', async () => {
+    tx.cardAlias.findMany.mockResolvedValue([{ cardLast4: '9999', primaryCardId: 7 }]);
+    tx.card.findUnique.mockImplementation(async ({ where }: { where: { bankName_cardLast4: { cardLast4: string } } }) => {
+      if (where.bankName_cardLast4.cardLast4 === '5888') {
+        return { id: 7, holderName: '张三', statementDay: 5, dueRule: 'offset', dueDay: null, dueOffsetDays: 18, hidden: false, annualFeeDate: null, annualFeeDateManual: false };
+      }
+      return null;
+    });
+    await applyParsedBill(124, 'icbc2026', {
+      bankName: '工商银行',
+      cardLast4: '5888',
+      cardLast4s: ['5888', '9999'],
+      amount: 120,
+      currency: 'CNY',
+      statementDate: fromYmd('2024-06-05'),
+      dueDate: fromYmd('2024-06-23'),
+      period: '2024-06',
+      transactions: [{ date: '06-02', description: '线上支付', amount: 120, currency: 'CNY', cardLast4: '9999' }],
+    });
+
+    expect(tx.card.create).not.toHaveBeenCalled();
+    expect(tx.billTransaction.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ cardId: 7, cardLast4: '5888', sourceCardLast4: '9999' })],
+    });
+  });
+
+  it('无卡号 ---- 账单排除副卡/附属卡归属主卡，且异持卡人或异出账日新待还账单不覆盖他人真实卡', async () => {
+    // 1) 附属卡 id=445 小于主卡 id=446 时，---- 账单仍归属业务主卡 446
+    tx.card.findUnique.mockResolvedValue(null);
+    tx.card.findMany.mockResolvedValue([
+      {
+        id: 445,
+        cardLast4: '1119',
+        displayLast4: '1119',
+        hidden: false,
+        status: 'active',
+        isPrimary: false,
+        primaryManual: false,
+        priority: 0,
+        holderName: '李四',
+        currency: 'CNY',
+        businessRole: 'supplementary',
+        businessPrimaryId: 446,
+        statementDay: 19,
+        dueRule: 'offset',
+        dueDay: null,
+        dueOffsetDays: 20,
+        annualFeeDate: null,
+        annualFeeDateManual: false,
+      },
+      {
+        id: 446,
+        cardLast4: '6736',
+        displayLast4: '6736',
+        hidden: false,
+        status: 'active',
+        isPrimary: true,
+        primaryManual: false,
+        priority: 100,
+        holderName: '张三',
+        currency: 'CNY',
+        businessRole: 'primary',
+        businessPrimaryId: null,
+        statementDay: 19,
+        dueRule: 'offset',
+        dueDay: null,
+        dueOffsetDays: 20,
+        annualFeeDate: null,
+        annualFeeDateManual: false,
+      },
+    ]);
+    await applyParsedBill(125, 'pab2026', {
+      bankName: '平安银行',
+      cardLast4: '----',
+      holderName: '张三',
+      amount: 320,
+      currency: 'CNY',
+      statementDate: fromYmd('2026-11-19'),
+      dueDate: fromYmd('2026-12-09'),
+      period: '2026-11',
+    });
+    expect(upsertCalls()[0]!.where.cardId_period_currency.cardId).toBe(446);
+
+    // 2) 同邮箱异出账日或异持卡人收到 ---- 新待还账单时，恢复 ---- 占位卡可见并覆盖旧持卡人姓名，绝不污染张三真实卡 446
+    tx.bill.upsert.mockClear();
+    tx.card.update.mockClear();
+    tx.card.updateMany.mockClear();
+    const hiddenPlaceholder = {
+      id: 24,
+      cardLast4: '----',
+      displayLast4: '----',
+      hidden: true,
+      status: 'active',
+      isPrimary: false,
+      primaryManual: false,
+      priority: 0,
+      holderName: '张三',
+      currency: 'CNY',
+      businessRole: 'standalone',
+      businessPrimaryId: null,
+      statementDay: 19,
+      dueRule: 'offset',
+      dueDay: null,
+      dueOffsetDays: 20,
+      annualFeeDate: null,
+      annualFeeDateManual: false,
+    };
+    tx.card.findUnique.mockResolvedValue(hiddenPlaceholder);
+    tx.card.update.mockImplementation(async ({ where, data }: { where: { id: number }; data: Record<string, unknown> }) => ({
+      ...hiddenPlaceholder,
+      id: where.id,
+      ...data,
+    }));
+    await applyParsedBill(126, 'spdb2026', {
+      bankName: '浦发银行',
+      cardLast4: '----',
+      holderName: '王五',
+      amount: 880,
+      currency: 'CNY',
+      statementDate: fromYmd('2099-11-05'),
+      dueDate: fromYmd('2099-11-25'),
+      period: '2099-11',
+    });
+    expect(tx.card.update).toHaveBeenCalledWith({ where: { id: 24 }, data: { hidden: false } });
+    expect(tx.card.update).toHaveBeenCalledWith({
+      where: { id: 24 },
+      data: expect.objectContaining({ holderName: '王五', statementDay: 5 }),
+    });
+    expect(upsertCalls()[0]!.where.cardId_period_currency.cardId).toBe(24);
+    expect(zeroUpsert(446)).toBeUndefined();
+
+    // 3) 往期已结清异持卡人 ---- 历史账单不得唤醒已隐藏占位卡或篡改其规则与持卡人
+    tx.bill.upsert.mockClear();
+    tx.card.update.mockClear();
+    tx.card.findUnique.mockResolvedValue({ ...hiddenPlaceholder, hidden: true, holderName: '张三', statementDay: 19 });
+    await applyParsedBill(127, 'spdb2026', {
+      bankName: '浦发银行',
+      cardLast4: '----',
+      holderName: '王五',
+      amount: 120,
+      currency: 'CNY',
+      statementDate: fromYmd('2024-03-05'),
+      dueDate: fromYmd('2024-03-25'),
+      period: '2024-03',
+    });
+    expect(tx.card.update).not.toHaveBeenCalledWith({ where: { id: 24 }, data: { hidden: false } });
+    expect(upsertCalls()[0]!.where.cardId_period_currency.cardId).toBe(24);
+
+    // 4) 当 ---- 占位卡处于可见态（如属于异持卡人王五）时，张三的新 ---- 账单仍优先命中张三真实主卡 446，不短路错挂到占位卡
+    tx.bill.upsert.mockClear();
+    const visibleOtherPlaceholder = { ...hiddenPlaceholder, id: 24, hidden: false, holderName: '王五', statementDay: 5 };
+    const zhangRealCard = {
+      id: 446,
+      cardLast4: '6736',
+      displayLast4: '6736',
+      hidden: false,
+      status: 'active',
+      isPrimary: true,
+      primaryManual: false,
+      priority: 100,
+      holderName: '张三',
+      currency: 'CNY',
+      businessRole: 'primary',
+      businessPrimaryId: null,
+      statementDay: 19,
+      dueRule: 'offset',
+      dueDay: null,
+      dueOffsetDays: 20,
+      annualFeeDate: null,
+      annualFeeDateManual: false,
+    };
+    tx.card.findUnique.mockResolvedValue(visibleOtherPlaceholder);
+    tx.card.findMany.mockResolvedValue([visibleOtherPlaceholder, zhangRealCard]);
+    await applyParsedBill(128, 'spdb2026', {
+      bankName: '浦发银行',
+      cardLast4: '----',
+      holderName: '张三',
+      amount: 5000,
+      currency: 'CNY',
+      statementDate: fromYmd('2099-11-19'),
+      dueDate: fromYmd('2099-12-09'),
+      period: '2099-11',
+    });
+    expect(upsertCalls()[0]!.where.cardId_period_currency.cardId).toBe(446);
+  });
+
+  it('无官方明细账单接管日度消费时解析手机虚拟卡别名至可见主卡，绝不绑回隐藏虚拟卡', async () => {
+    const ownerCard = {
+      id: 10,
+      bankName: '招商银行',
+      cardLast4: '3096',
+      displayLast4: '3096',
+      hidden: false,
+      status: 'active',
+      isPrimary: true,
+      primaryManual: false,
+      priority: 100,
+      holderName: '张三',
+      currency: 'CNY',
+      businessRole: 'primary',
+      businessPrimaryId: null,
+      statementDay: 8,
+      dueRule: 'offset',
+      dueDay: null,
+      dueOffsetDays: 18,
+      annualFeeDate: null,
+      annualFeeDateManual: false,
+    };
+    const hiddenVirtualCard = { ...ownerCard, id: 99, cardLast4: '9999', displayLast4: '9999', hidden: true, isPrimary: false };
+    tx.card.findUnique.mockImplementation(async ({ where }: { where: { id?: number; bankName_cardLast4?: { cardLast4: string } } }) => {
+      if (where.id === 10 || where.bankName_cardLast4?.cardLast4 === '3096') return ownerCard;
+      if (where.id === 99 || where.bankName_cardLast4?.cardLast4 === '9999') return hiddenVirtualCard;
+      return null;
+    });
+    tx.card.findMany.mockResolvedValue([ownerCard]);
+    tx.cardAlias.findUnique.mockImplementation(async ({ where }: { where: { bankName_cardLast4?: { cardLast4: string } } }) => {
+      if (where.bankName_cardLast4?.cardLast4 === '9999') return { type: 'mobile', primaryCardId: 10, relationDate: fromYmd('2026-07-08') };
+      return null;
+    });
+    tx.bill.upsert.mockResolvedValue({ id: 501 });
+    tx.billTransaction.findMany.mockResolvedValue([
+      {
+        id: 7001,
+        dailyMailLogId: 88,
+        cardId: 99,
+        cardLast4: '9999',
+        currency: 'CNY',
+        sequence: 0,
+        transactionDate: fromYmd('2026-08-01'),
+      },
+    ]);
+
+    await applyParsedBill(129, 'cmb2026', {
+      bankName: '招商银行',
+      cardLast4: '3096',
+      amount: 268,
+      currency: 'CNY',
+      cycleStartDate: fromYmd('2026-07-09'),
+      statementDate: fromYmd('2026-08-08'),
+      dueDate: fromYmd('2026-08-26'),
+      period: '2026-08',
+    });
+
+    expect(tx.billTransaction.update).toHaveBeenCalledWith({
+      where: { id: 7001 },
+      data: { billId: 501, cardId: 10, sequence: 0 },
+    });
+    expect(tx.billCard.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { billId_cardId: { billId: 501, cardId: 10 } },
+      }),
+    );
+    expect(tx.billCard.upsert).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { billId_cardId: { billId: 501, cardId: 99 } },
+      }),
+    );
+
+    // 跨账单日分段的同源日度邮件存在区间外已占用的 sequence=0 时，自动顺延为 sequence=1 防冲突
+    tx.billTransaction.update.mockClear();
+    tx.billTransaction.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 7002,
+          dailyMailLogId: 89,
+          cardId: 10,
+          cardLast4: '3096',
+          currency: 'CNY',
+          sequence: 1,
+          transactionDate: fromYmd('2026-08-08'),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 7003,
+          dailyMailLogId: 89,
+          sequence: 0,
+        },
+      ]);
+    await applyParsedBill(130, 'cmb2026', {
+      bankName: '招商银行',
+      cardLast4: '3096',
+      amount: 300,
+      currency: 'CNY',
+      cycleStartDate: fromYmd('2026-07-09'),
+      statementDate: fromYmd('2026-08-08'),
+      dueDate: fromYmd('2026-08-26'),
+      period: '2026-08',
+    });
+    expect(tx.billTransaction.update).toHaveBeenCalledWith({
+      where: { id: 7002 },
+      data: { billId: 501, cardId: 10, sequence: 1 },
+    });
+
+    // 重解析早于当前 CardAlias.relationDate 的历史旧账单时，不回退改绑当前未出账日度流水或覆盖新别名
+    tx.billTransaction.updateMany.mockClear();
+    tx.cardAlias.upsert.mockClear();
+    tx.cardAlias.findUnique.mockResolvedValueOnce({
+      type: 'mobile',
+      primaryCardId: 10,
+      relationDate: fromYmd('2026-10-08'),
+    });
+    await applyParsedBill(131, 'cmb2026', {
+      bankName: '招商银行',
+      cardLast4: '3096',
+      businessCards: { primaryCardLast4: '3096', mobileCardLast4s: ['9999'] },
+      amount: 100,
+      currency: 'CNY',
+      statementDate: fromYmd('2024-08-08'),
+      dueDate: fromYmd('2024-08-26'),
+      period: '2024-08',
+    });
+    expect(tx.cardAlias.upsert).not.toHaveBeenCalled();
+    expect(tx.billTransaction.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { cardId: 10 } }),
+    );
   });
 });

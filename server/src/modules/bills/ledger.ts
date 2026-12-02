@@ -221,24 +221,13 @@ export function buildLedger(
   for (const b of bills) {
     for (const cid of b.linkedCardIds) billsByCardPeriod.set(`${cid}:${b.period}`, b);
   }
-  // 合并账单中的副卡 id 集合（该卡在任意账单中以非主卡身份出现）
-  const secondaryCards = new Set<number>();
-  for (const b of bills) {
-    for (const cid of b.linkedCardIds) if (cid !== b.cardId) secondaryCards.add(cid);
-  }
 
   for (const card of scopeCards) {
     const cycle = openMissingCycle(card, now);
     if (!cycle) continue;
     if (billsByCardPeriod.has(`${card.id}:${cycle.period}`)) continue;
     // 副卡在相邻期（P-1/P/P+1）出现在合并账单关联中 → 该账户由主卡账单行代表
-    const adjacentLinked =
-      secondaryCards.has(card.id) &&
-      [-1, 0, 1].some((o) => {
-        const b = billsByCardPeriod.get(`${card.id}:${periodShift(cycle.period, o)}`);
-        return b != null && b.cardId !== card.id;
-      });
-    if (adjacentLinked) continue;
+    if (isSecondaryCoveredByMergedBill(card.id, cycle.period, bills)) continue;
     const row: LedgerRow = {
       id: null,
       cardId: card.id,
@@ -296,13 +285,16 @@ export function buildTrend(
 ): TrendItem[] {
   const n = Math.max(1, Math.min(60, months));
   const currentPeriod = ymd(now).slice(0, 7);
-  const byPeriod = new Map<string, { total: number; count: number }>();
+  const byPeriod = new Map<string, { total: number; count: number; hasAmount: boolean }>();
   for (const b of bills) {
     if (currency && b.currency !== currency) continue;
-    // 「无需还款」零账单不进入走势：金额与笔数都不计，避免空账单虚增笔数
+    // 「无需还款」零账单不进入走势；未知金额（如图片账单 amount=null）计入账单数但不把无已知金额月份伪造为 0 元
     if (b.amount != null && b.amount === 0 && b.paidStatus === 'paid') continue;
-    const entry = byPeriod.get(b.period) ?? { total: 0, count: 0 };
-    if (b.amount != null) entry.total += b.amount;
+    const entry = byPeriod.get(b.period) ?? { total: 0, count: 0, hasAmount: false };
+    if (b.amount != null) {
+      entry.total += b.amount;
+      entry.hasAmount = true;
+    }
     entry.count++;
     byPeriod.set(b.period, entry);
   }
@@ -312,9 +304,35 @@ export function buildTrend(
     const entry = byPeriod.get(period);
     items.push({
       period,
-      total: entry && entry.count > 0 ? Math.round(entry.total * 100) / 100 : null,
+      total: entry && entry.hasAmount ? Math.round(entry.total * 100) / 100 : null,
       count: entry?.count ?? 0,
     });
   }
   return items;
+}
+
+/** 判断该卡在指定缺账周期是否已由相邻期（P-1/P/P+1）合并账单的主卡代为承接，避免独立副卡误出未取得账单或待收账单。 */
+export function isSecondaryCoveredByMergedBill(
+  cardId: number,
+  missingPeriod: string,
+  bills: ReadonlyArray<{
+    cardId: number;
+    period: string;
+    linkedCardIds?: ReadonlyArray<number>;
+    cards?: ReadonlyArray<{ cardId: number }>;
+  }>,
+): boolean {
+  let everSecondary = false;
+  const ownerByPeriod = new Map<string, number>();
+  for (const b of bills) {
+    const linked = b.linkedCardIds ?? [b.cardId, ...(b.cards?.map((c) => c.cardId) ?? [])];
+    if (!linked.includes(cardId)) continue;
+    if (b.cardId !== cardId) everSecondary = true;
+    ownerByPeriod.set(b.period, b.cardId);
+  }
+  if (!everSecondary) return false;
+  return [-1, 0, 1].some((offset) => {
+    const ownerId = ownerByPeriod.get(periodShift(missingPeriod, offset));
+    return ownerId != null && ownerId !== cardId;
+  });
 }

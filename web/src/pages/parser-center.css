@@ -15,7 +15,7 @@
 .parser-bill-summary > header > span { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
 .parser-bill-summary .info-fields { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .parser-bill-summary .info-field dd { text-align: right; }
-@media(max-width:1023px) { .parser-run-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .parser-run-form > .ant-form-item:nth-child(-n+2) { grid-column: 1 / -1; } }
+@media (width < 1024px) { .parser-run-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .parser-run-form > .ant-form-item:nth-child(-n+2) { grid-column: 1 / -1; } }
 @media(min-width:1024px) and (max-width:1199px) { .parser-run-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .parser-catalog-card > .ant-card-head {
@@ -333,7 +333,7 @@
 }
 
 /* React 手机模板在 1024px 以下启用，结果列表的触控和防溢出规则与之保持一致。 */
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .mobile-parser-submit-item.ant-form-item {
     margin-bottom: 0;
   }

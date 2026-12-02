@@ -4,17 +4,11 @@
 
 ---
 
-## 首页分区与视觉层次
+## 多布局 8 模块可定制看板与独立容错加载
 
 - **性质**: 约定
-- **背景**: 原首页过于素净、单调，缺乏视觉层次与信息丰富度。
-- **内容**: 首页落地方案：统计/待办/近期事项分区用浅底与阴影分开；统计卡加 AntD 图标（`CreditCardOutlined` / `PayCircleOutlined` / `ClockCircleOutlined` / `MailOutlined`）和 `valueStyle` 强调色 + 浅色背景；顶栏加「同步邮件」「卡片」「账单」快捷入口按钮（`navigate` 跳转）；嵌入缩小后的金额走势 `<TrendChart items={trend.items} height={80} />`；待办 `List.Item` 左侧加 4px 宽色带（逾期=红、今天=橙、未来=灰蓝）。复用既有 `GET /api/dashboard/summary` / `/api/reminders/todos` / `/api/reminders/upcoming?days=14` + 复用 `GET /api/bills/trend?months=6`，不新增 API。
-
-## 四分区独立加载
-
-- **性质**: 约定
-- **背景**: 原首页用统一 `load()` 函数 + `Promise.all` 拉取四个分区数据，缺 `catch` 处理，任一分区失败导致全页空白无提示。
-- **内容**: 统计 / 待办 / 未来 14 天 / 走势各自独立 `useEffect` + 各自 `loading` / `error` 状态（`statsLoading` / `todosLoading` / `upcomingLoading` / `trendLoading` 及对应 error）。任一分区失败只影响该分区，其他分区正常展示。禁止用「统一 toast / 全页空白」替代分区级失败态。`MarkPaidModal` 标记成功后 `reloadPaid` 实际刷新 stats + todos + upcoming（**含 `refreshStats`**）；仅走势不重拉。删除统一 `load()` 函数。
+- **背景**: 首页需兼顾还款处理、出账核对与统计浏览，且不同设备屏幕比例差异大。
+- **内容**: 首页由 8 个可独立显隐与微调的模块组成（核心概览、资金压力、待还与待办、月度趋势、账单构成、近期消费、出账与免息、卡片与同步），内置「全能总览 / 还款优先 / 用卡对账 / 极简专注」四套模板，手动调整模块或排列后自动切换为「自定义」；电脑端与手机端配置通过 `/api/settings/dashboard-config` 独立持久化。数据由 `/api/dashboard/summary`、`/api/dashboard/work`、`/api/dashboard/schedule`、`/api/dashboard/insights` 与 `/api/bills/trend` 各自独立加载、独立 loading 与独立报错重试，任一接口失败不影响其他模块；标记已还（`reloadPaid`）刷新统计、待办、日程与当期洞察，仅走势图快照保持不重拉。首次进入按操作频率提供一次性跨端去重聚光引导。
 
 ## 当前待还统计口径：全量未还清
 

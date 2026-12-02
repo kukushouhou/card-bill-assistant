@@ -9,7 +9,7 @@ const prisma = vi.hoisted(() => ({
   customReminder: { findMany: vi.fn() },
   customReminderOccurrence: { findMany: vi.fn() },
   emailAccount: { findMany: vi.fn() },
-  appSetting: { findUnique: vi.fn() },
+  appSetting: { findUnique: vi.fn(), updateMany: vi.fn(), createMany: vi.fn() },
   $executeRaw: vi.fn(),
 }));
 
@@ -23,14 +23,14 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
   collectUpcoming: () => [],
 }));
 vi.mock('../src/modules/reminders/custom-occurrences', () => ({
-  materializeCustomReminderOccurrences: vi.fn(async () => undefined),
   occurrenceToView: (row: unknown) => row,
 }));
 
 import dashboardRouter from '../src/routes/dashboard.routes';
 import { ApiError } from '../src/lib/errors';
 import {
-  buildAnnualFeeNotice,
+  type AnnualFeeNotice,
+  nextAnnualFee,
   parseAnnualFeeNoticeCursor,
   serializeAnnualFeeNoticeCursor,
 } from '../src/modules/bills/annual-fee-notice';
@@ -104,188 +104,137 @@ async function withServer(run: (url: string) => Promise<void>): Promise<void> {
   }
 }
 
-describe('首页年费提醒聚合', () => {
+describe('首页年费逐笔确认', () => {
+  const cards = [card(1, '招商银行', '3096'), card(2, '招商银行', '8855')];
+  const charge = (sequence: number, cardId: number, amount: number, description = '信用卡年费') => ({
+    sequence, cardId, cardLast4: cards[cardId - 1].cardLast4, bankName: '招商银行', dateText: '08/05', description, amount, currency: 'CNY',
+  });
+  const merged = bill(2, { annualFeeAmount: 500, cards: [{cardId:2}], transactions: [
+    charge(3, 2, 200), charge(1, 1, 300), charge(2, 2, 400, '年费退还'),
+  ] });
+  let stored: string | null;
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.clearAllMocks(); stored = null;
+    prisma.card.findMany.mockResolvedValue(cards);
+    prisma.bill.findMany.mockResolvedValue([merged, bill(3, { cardId: 2, currency: 'USD', annualFeeAmount: 12 })]);
     prisma.customReminder.findMany.mockResolvedValue([]);
     prisma.customReminderOccurrence.findMany.mockResolvedValue([]);
     prisma.emailAccount.findMany.mockResolvedValue([]);
-    prisma.appSetting.findUnique.mockResolvedValue(null);
-    prisma.$executeRaw.mockResolvedValue(1);
+    prisma.appSetting.findUnique.mockImplementation(async () => stored == null ? null : { value: stored });
+    prisma.appSetting.createMany.mockImplementation(async ({ data }) => {
+      if (stored != null) return {count:0};
+      stored = data[0].value; return {count:1};
+    });
+    prisma.appSetting.updateMany.mockImplementation(async ({ where, data }) => {
+      if (stored !== where.value) return {count:0};
+      stored = data.value; return {count:1};
+    });
   });
 
-  it('游标可排序往返，账单本身及之前的记录视为已读', () => {
-    const cursor = { createdAt: new Date('2026-08-20T01:02:03.456Z'), billId: 91 };
-    expect(parseAnnualFeeNoticeCursor(serializeAnnualFeeNoticeCursor(cursor))).toEqual(cursor);
+  it('原已读游标继续有效，部分还款和已还沿用原口径', () => {
+    const old = { createdAt: bill(1).createdAt, billId: 1 };
+    const value = serializeAnnualFeeNoticeCursor(old);
+    expect(value).toBe('2026-08-01T01:00:00.000Z|00000000000000000001');
+    expect(parseAnnualFeeNoticeCursor(value)).toEqual(old);
     expect(parseAnnualFeeNoticeCursor('坏游标')).toBeNull();
+    expect(nextAnnualFee([bill(1), bill(2, {paidStatus:'partial'}), bill(3, {paidStatus:'paid'})], cards, old)).toBeNull();
   });
 
-  it('partial/paid 自动已读，同银行聚合卡尾和分币种金额', () => {
-    const cards = [card(1, '招商银行', '3096'), card(2, '招商银行', '8855'), card(3, '平安银行', '1234')];
-    const notice = buildAnnualFeeNotice([
-      bill(1, { cardId: 1, annualFeeAmount: 300 }),
-      bill(2, { cardId: 2, annualFeeAmount: 20, currency: 'USD' }),
-      bill(3, { cardId: 3, annualFeeAmount: 600, paidStatus: 'partial' }),
-      bill(4, { cardId: 3, annualFeeAmount: 500, paidStatus: 'paid' }),
-      bill(5, { cardId: 3, annualFeeAmount: 100 }),
-    ], cards, null);
-
-    expect(notice).toEqual({
-      billCount: 3,
-      acknowledgeThroughBillId: 5,
-      items: [
-        {
-          billId: 5,
-          bankName: '平安银行',
-          cardTails: ['1234'],
-          period: '2026-08',
-          currency: 'CNY',
-          annualFeeAmount: 100,
-          hasDetails: true,
-        },
-        {
-          billId: 2,
-          bankName: '招商银行',
-          cardTails: ['8855'],
-          period: '2026-08',
-          currency: 'USD',
-          annualFeeAmount: 20,
-          hasDetails: true,
-        },
-        {
-          billId: 1,
-          bankName: '招商银行',
-          cardTails: ['3096'],
-          period: '2026-08',
-          currency: 'CNY',
-          annualFeeAmount: 300,
-          hasDetails: true,
-        },
-      ],
-      banks: [
-        {
-          bankName: '招商银行',
-          billCount: 2,
-          cardTails: ['3096', '8855'],
-          totalsByCurrency: [
-            { currency: 'CNY', amount: 300 },
-            { currency: 'USD', amount: 20 },
-          ],
-        },
-        {
-          bankName: '平安银行',
-          billCount: 1,
-          cardTails: ['1234'],
-          totalsByCurrency: [{ currency: 'CNY', amount: 100 }],
-        },
-      ],
-    });
+  it('一张合并账单里的两笔扣费分别保留卡号、币种、金额；中途刷新仍只显示未确认的下一笔', () => {
+    const first = nextAnnualFee([merged], cards, null)!;
+    expect(first.notice).toMatchObject({billId:2, bankName:'招商银行', cardTail:'3096', currency:'CNY', amount:300});
+    const at = parseAnnualFeeNoticeCursor(serializeAnnualFeeNoticeCursor(first.after));
+    const second = nextAnnualFee([merged], cards, at)!;
+    expect(second.notice).toMatchObject({billId:2, cardTail:'8855', amount:200});
+    expect(second.notice.chargeKey).not.toBe(first.notice.chargeKey);
+    expect(second.after.chargeKey).toBeUndefined();
+    expect(nextAnnualFee([merged], cards, second.after)).toBeNull();
   });
 
-  it('合并账单只展示实际年费交易所属卡，不枚举全部关联卡', () => {
-    const cards = [card(1, '广发银行', '1119'), card(2, '广发银行', '6736')];
-    const notice = buildAnnualFeeNotice([
-      bill(1, {
-        cardId: 1,
-        annualFeeAmount: 800,
-        cards: [{ cardId: 1 }, { cardId: 2 }],
-        transactions: [{
-          cardId: 2,
-          cardLast4: '6736',
-          bankName: '广发银行',
-          description: '信用卡年费',
-          amount: 800,
-          currency: 'CNY',
-        }],
-      }),
-    ], cards, null);
-
-    expect(notice?.banks).toEqual([{
-      bankName: '广发银行',
-      billCount: 1,
-      cardTails: ['6736'],
-      totalsByCurrency: [{ currency: 'CNY', amount: 800 }],
-    }]);
+  it('同卡同日同额的两条真实扣费也需逐笔确认；不把来源卡尾换成承接卡尾', () => {
+    const row = { ...charge(0,1,30), cardId:null, cardLast4:'7777' };
+    const source = bill(1, { annualFeeAmount:60, transactions:[row,{...row,sequence:1}] });
+    const first = nextAnnualFee([source],cards,null)!;
+    const second = nextAnnualFee([source],cards,first.after)!;
+    expect(first.notice.cardTail).toBe('7777');
+    expect(first.notice.chargeKey).not.toBe(second.notice.chargeKey);
+    expect(second.notice.amount).toBe(30);
   });
 
-  it('汇总接口枚举银行且只返回游标之后仍未还的年费账单', async () => {
-    prisma.card.findMany.mockResolvedValue([card(1, '招商银行', '3096'), card(3, '平安银行', '1234')]);
-    prisma.bill.findMany.mockResolvedValue([
-      bill(1, { cardId: 1, annualFeeAmount: 300 }),
-      bill(2, { cardId: 3, annualFeeAmount: 600, paidStatus: 'partial' }),
-      bill(3, { cardId: 3, annualFeeAmount: 100 }),
-    ]);
-    prisma.appSetting.findUnique.mockResolvedValue({
-      key: 'annualFeeNoticeReadThrough',
-      value: serializeAnnualFeeNoticeCursor({ createdAt: bill(1).createdAt, billId: 1 }),
-    });
+  it('旧汇总没有交易明细时复用账单金额，合并账单不猜收费卡', () => {
+    expect(nextAnnualFee([bill(1)],cards,null)?.notice).toMatchObject({cardTail:'3096',amount:100});
+    expect(nextAnnualFee([bill(1,{cards:[{cardId:2}]})],cards,null)?.notice.cardTail).toBeNull();
+  });
 
-    await withServer(async (url) => {
-      const response = await fetch(`${url}/api/dashboard/summary`);
-      expect(response.status).toBe(200);
-      const body = await response.json() as { annualFeeNotice: Record<string, unknown> };
-      expect(body.annualFeeNotice).toEqual({
-        billCount: 1,
-        acknowledgeThroughBillId: 3,
-        items: [{
-          billId: 3,
-          bankName: '平安银行',
-          cardTails: ['1234'],
-          period: '2026-08',
-          currency: 'CNY',
-          annualFeeAmount: 100,
-          hasDetails: true,
-        }],
-        banks: [{
-          bankName: '平安银行',
-          billCount: 1,
-          cardTails: ['1234'],
-          totalsByCurrency: [{ currency: 'CNY', amount: 100 }],
-        }],
+  it('显示后账单变为已还时，旧按钮不能替下一张账单确认', async () => {
+    const notice = nextAnnualFee([merged], cards, null)!.notice;
+    prisma.bill.findMany.mockResolvedValue([{ ...merged, paidStatus: 'paid' }, bill(3)]);
+    await withServer(async url => {
+      const result = await fetch(url + '/api/dashboard/annual-fee-notice/acknowledge', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ billId: notice.billId, chargeKey: notice.chargeKey }),
       });
+      expect(await result.json()).toEqual({ ok: true, updated: false });
+    });
+    expect(stored).toBeNull();
+  });
+
+  it('汇总每次仅返回当前扣费；浏览不推进、过期按钮不能确认下一笔或跨账单确认', async () => {
+    await withServer(async url => {
+      const read = async () => {
+        const response = await fetch(url + '/api/dashboard/summary');
+        expect(response.status).toBe(200);
+        return ((await response.json()) as { annualFeeNotice: AnnualFeeNotice | null }).annualFeeNotice;
+      };
+      const confirm = async (item: {billId:number;chargeKey:string}) => (await fetch(url+'/api/dashboard/annual-fee-notice/acknowledge',{
+        method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({billId:item.billId,chargeKey:item.chargeKey}),
+      })).json() as Promise<{ updated: boolean }>;
+      const first = (await read())!;
+      expect(await read()).toEqual(first);
+      expect(first).toMatchObject({cardTail:'3096',amount:300});
+      expect(await confirm({...first,billId:3})).toMatchObject({updated:false});
+      const clicks = await Promise.all([confirm(first),confirm(first)]);
+      expect(clicks.filter(r=>r.updated)).toHaveLength(1);
+      const second = (await read())!;
+      expect(second).toMatchObject({billId:2,cardTail:'8855',amount:200});
+      expect(await confirm(first)).toMatchObject({updated:false});
+      expect(await read()).toEqual(second);
+      expect(await confirm(second)).toMatchObject({updated:true});
+      const last = (await read())!;
+      expect(last).toMatchObject({billId:3,currency:'USD',amount:12});
+      await confirm(last);
+      expect(await read()).toBeNull();
+      expect(parseAnnualFeeNoticeCursor(stored)).toEqual({createdAt:bill(3).createdAt,billId:3});
     });
   });
 
-  it('点击知道了只推进到仍未还的最后一张年费账单', async () => {
-    const target = bill(5, { annualFeeAmount: 500 });
-    prisma.bill.findUnique.mockResolvedValue(target);
-    prisma.bill.findMany.mockResolvedValue([
-      { id: 1, createdAt: bill(1).createdAt },
-      { id: 4, createdAt: bill(4).createdAt },
-    ]);
+  it('承接卡已自动隐藏但合并账单关联可见卡时，汇总返回年费提示且可正常确认', async () => {
+    const hiddenOwner = { ...card(1, '招商银行', '----'), hidden: true };
+    const visiblePeer = card(2, '招商银行', '8855');
+    const hiddenOwnerMerged = bill(5, {
+      cardId: 1,
+      annualFeeAmount: 200,
+      cards: [{ cardId: 2, card: visiblePeer }],
+      card: hiddenOwner,
+      transactions: [charge(1, 2, 200)],
+    });
+    prisma.card.findMany.mockResolvedValue([visiblePeer]);
+    prisma.bill.findMany.mockResolvedValue([hiddenOwnerMerged]);
+    await withServer(async url => {
+      const sumRes = await fetch(url + '/api/dashboard/summary');
+      const sumBody = (await sumRes.json()) as { annualFeeNotice: AnnualFeeNotice | null };
+      expect(sumBody.annualFeeNotice).toMatchObject({ billId: 5, cardTail: '8855', amount: 200 });
 
-    await withServer(async (url) => {
-      const response = await fetch(`${url}/api/dashboard/annual-fee-notice/acknowledge`, {
+      const ackRes = await fetch(url + '/api/dashboard/annual-fee-notice/acknowledge', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ acknowledgeThroughBillId: 5 }),
+        body: JSON.stringify({ billId: 5, chargeKey: sumBody.annualFeeNotice!.chargeKey }),
       });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ok: true, updated: true, acknowledgeThroughBillId: 4 });
+      expect(await ackRes.json()).toEqual({ ok: true, updated: true });
+
+      const afterRes = await fetch(url + '/api/dashboard/summary');
+      const afterBody = (await afterRes.json()) as { annualFeeNotice: AnnualFeeNotice | null };
+      expect(afterBody.annualFeeNotice).toBeNull();
     });
-
-    expect(prisma.bill.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        annualFeeAmount: { gt: 0 },
-        paidStatus: { notIn: ['partial', 'paid'] },
-      },
-    }));
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
-  });
-
-  it('点击期间目标账单已还款时成功收口但不修改游标', async () => {
-    prisma.bill.findUnique.mockResolvedValue(bill(5, { paidStatus: 'paid' }));
-    prisma.bill.findMany.mockResolvedValue([]);
-
-    await withServer(async (url) => {
-      const response = await fetch(`${url}/api/dashboard/annual-fee-notice/acknowledge`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ acknowledgeThroughBillId: 5 }),
-      });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ok: true, updated: false });
-    });
-    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });

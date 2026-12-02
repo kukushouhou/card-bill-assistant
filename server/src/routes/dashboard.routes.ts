@@ -1,28 +1,65 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { ApiError, asyncHandler } from '../lib/errors';
+import { ApiError, asyncHandler, MAX_INT32 } from '../lib/errors';
 import { requireAuth } from './middleware';
-import { monthParts, today } from '../lib/dates';
+import { isValidYm, monthParts, today } from '../lib/dates';
 import { readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { buildLedger, type LedgerBillInput, type LedgerCard } from '../modules/bills/ledger';
 import {
   ANNUAL_FEE_NOTICE_CURSOR_KEY,
-  annualFeeBillCursor,
-  buildAnnualFeeNotice,
-  compareAnnualFeeNoticeCursor,
+  nextAnnualFee,
   parseAnnualFeeNoticeCursor,
   serializeAnnualFeeNoticeCursor,
 } from '../modules/bills/annual-fee-notice';
 import { buildBillsByCard, collectUpcoming, type CardLike } from '../modules/reminders/reminder.engine';
 import { occurrenceToView } from '../modules/reminders/custom-occurrences';
 
+import { dashboardSchedule, dashboardWork } from '../modules/bills/dashboard';
+import { dashboardInsights, PRE_FEE_PREFIX } from '../modules/bills/dashboard-insights';
+
 const router = Router();
 router.use(requireAuth);
+router.get('/work', asyncHandler(async (_req, res) => { res.json(await dashboardWork()); }));
+router.get('/schedule', asyncHandler(async (_req, res) => { res.json(await dashboardSchedule()); }));
+router.get('/insights', asyncHandler(async (_req, res) => { res.json(await dashboardInsights()); }));
+
+const preAnnualFeeHandleSchema = z.object({
+  cardId: z.number().int().positive().max(MAX_INT32),
+  feePeriod: z.string().refine(isValidYm, '非法账单期次'),
+  handled: z.boolean(),
+}).strict();
+
+router.post(
+  '/pre-annual-fee/handle',
+  asyncHandler(async (req, res) => {
+    const input = preAnnualFeeHandleSchema.parse(req.body);
+    const card = await prisma.card.findUnique({ where: { id: input.cardId }, select: { id: true, hidden: true } });
+    if (!card || card.hidden) throw new ApiError(404, '卡档案不存在');
+    const key = `${PRE_FEE_PREFIX}${input.cardId}`;
+    if (input.handled) {
+      await prisma.appSetting.upsert({
+        where: { key },
+        create: { key, value: input.feePeriod },
+        update: { value: input.feePeriod },
+      });
+    } else {
+      await prisma.appSetting.deleteMany({ where: { key, value: input.feePeriod } });
+    }
+    res.json({ ok: true });
+  }),
+);
 
 const acknowledgeAnnualFeeNoticeSchema = z.object({
-  acknowledgeThroughBillId: z.number().int().positive(),
+  billId: z.number().int().positive().max(MAX_INT32),
+  chargeKey: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
+
+const feeTransactions = {
+  where: { description: { contains: '年费' } },
+  select: { sequence: true, dateText: true, cardId: true, cardLast4: true, bankName: true,
+    description: true, amount: true, currency: true },
+} as const;
 
 router.get(
   '/summary',
@@ -36,17 +73,7 @@ router.get(
       prisma.bill.findMany({
         include: {
           cards: { select: { cardId: true } },
-          transactions: {
-            where: { description: { contains: '年费' } },
-            select: {
-              cardId: true,
-              cardLast4: true,
-              bankName: true,
-              description: true,
-              amount: true,
-              currency: true,
-            },
-          },
+          transactions: feeTransactions,
         },
       }),
       prisma.customReminder.findMany(),
@@ -55,11 +82,16 @@ router.get(
       prisma.appSetting.findUnique({ where: { key: ANNUAL_FEE_NOTICE_CURSOR_KEY } }),
     ]);
 
-    const activeCards = cards.filter((c) => c.status === 'active');
+    const visibleCards = cards.filter((c) => !c.hidden);
+    const visibleCardIds = new Set(visibleCards.map((c) => c.id));
+    const visibleBillRows = billRows.filter(
+      (b) => visibleCardIds.has(b.cardId) || b.cards.some((bc) => visibleCardIds.has(bc.cardId)),
+    );
+    const activeCards = visibleCards.filter((c) => c.status === 'active');
 
     // 当前待还：buildLedger 未还清全集（含逾期上期真实账单 + 未取得账单占位行）
-    // 作用域与今日待办一致：hidden 卡不进台账；冻结/注销卡的真实未还清账单仍由 buildLedger 保留
-    const ledgerCards: LedgerCard[] = cards.filter((c) => !c.hidden).map((c) => ({
+    // 作用域与今日待办一致：hidden 卡不进 scopeCards；allLedgerCards 传入全量卡片以保留合并账单关联可见副卡
+    const toLedgerCard = (c: (typeof cards)[number]): LedgerCard => ({
       id: c.id,
       bankName: c.bankName,
       cardLast4: c.cardLast4,
@@ -72,8 +104,10 @@ router.get(
       createdAt: c.createdAt,
       businessRole: c.businessRole,
       businessPrimaryId: c.businessPrimaryId,
-    }));
-    const ledgerBills: LedgerBillInput[] = billRows.map((b) => ({
+    });
+    const ledgerCards = visibleCards.map(toLedgerCard);
+    const allLedgerCards = cards.map(toLedgerCard);
+    const ledgerBills: LedgerBillInput[] = visibleBillRows.map((b) => ({
       id: b.id,
       cardId: b.cardId,
       period: b.period,
@@ -93,8 +127,8 @@ router.get(
       ),
     }));
     const overdueBasis = await readOverdueBasis(prisma);
-    const unpaidLedger = buildLedger(ledgerCards, ledgerCards, ledgerBills, now, overdueBasis)
-      .filter((row) => row.paidStatus !== 'paid');
+    const unpaidLedger = buildLedger(ledgerCards, allLedgerCards, ledgerBills, now, overdueBasis)
+      .filter((row) => row.paidStatus !== 'paid' && !(row.amount != null && row.amount <= 0));
     const unpaidCustomBills = customOccurrenceRows.filter((row) =>
       (row.businessType === 'fixed_bill' || row.businessType === 'dynamic_bill')
       && row.availableDate <= now && row.status !== 'paid',
@@ -140,17 +174,17 @@ router.get(
       }))
       .sort((a, b) => (a.currency === 'CNY' ? -1 : b.currency === 'CNY' ? 1 : a.currency.localeCompare(b.currency)));
     const cny = totalsByCurrency.find((entry) => entry.currency === 'CNY');
-    const annualFeeNotice = buildAnnualFeeNotice(
-      billRows,
+    const annualFeeNotice = nextAnnualFee(
+      visibleBillRows,
       cards,
       parseAnnualFeeNoticeCursor(annualFeeCursorRow?.value),
-    );
+    )?.notice ?? null;
 
-    // 即将到期视图（14 天，合并账单按关联分桶）
-    const billsByCard = buildBillsByCard(billRows);
+    // 即将到期视图（14 天，合并账单按关联分桶，排除已隐藏占位卡）
+    const billsByCard = buildBillsByCard(visibleBillRows);
     const enabledRules = new Set(customs.filter(rule => rule.enabled).map(rule => rule.id));
     const upcoming = collectUpcoming(
-      cards.map((c) => ({ ...c, remindDaysBefore: (c.remindDaysBefore as number[]) ?? [3, 1, 0] }) as CardLike),
+      visibleCards.map((c) => ({ ...c, remindDaysBefore: (c.remindDaysBefore as number[]) ?? [3, 1, 0] }) as CardLike),
       billsByCard,
       customOccurrenceRows.filter(row => row.reminderId != null && enabledRules.has(row.reminderId)).map(occurrenceToView),
       now,
@@ -160,9 +194,9 @@ router.get(
     res.json({
       date: now.toISOString(),
       cards: {
-        total: cards.length,
+        total: visibleCards.length,
         active: activeCards.length,
-        withSecret: cards.filter((c) => c.cardNoFullEnc || c.expDateEnc || c.cvvEnc).length,
+        withSecret: visibleCards.filter((c) => c.cardNoFullEnc || c.expDateEnc || c.cvvEnc).length,
       },
       currentPeriod: {
         period,
@@ -202,53 +236,42 @@ router.post(
   '/annual-fee-notice/acknowledge',
   asyncHandler(async (req, res) => {
     const input = acknowledgeAnnualFeeNoticeSchema.parse(req.body);
-    const [targetBill, cursorRow] = await Promise.all([
-      prisma.bill.findUnique({
-        where: { id: input.acknowledgeThroughBillId },
-        select: { id: true, createdAt: true, annualFeeAmount: true },
+    const key = ANNUAL_FEE_NOTICE_CURSOR_KEY;
+    const stored = await prisma.appSetting.findUnique({ where: { key } });
+    const cursor = parseAnnualFeeNoticeCursor(stored?.value);
+    const [cards, bills] = await Promise.all([
+      prisma.card.findMany(),
+      prisma.bill.findMany({
+        where: {
+          OR: [{ card: { hidden: false } }, { cards: { some: { card: { hidden: false } } } }],
+          annualFeeAmount: { gt: 0 },
+          paidStatus: { notIn: ['partial', 'paid'] },
+          ...(cursor && { createdAt: { gte: cursor.createdAt } }),
+        },
+        select: {
+          id: true,
+          cardId: true,
+          period: true,
+          createdAt: true,
+          annualFeeAmount: true,
+          paidStatus: true,
+          currency: true,
+          cards: { select: { cardId: true } },
+          transactions: feeTransactions,
+        },
       }),
-      prisma.appSetting.findUnique({ where: { key: ANNUAL_FEE_NOTICE_CURSOR_KEY } }),
     ]);
-    if (!targetBill || targetBill.annualFeeAmount == null || Number(targetBill.annualFeeAmount) <= 0) {
-      throw new ApiError(409, '年费提醒已更新，请刷新后重试');
-    }
-
-    const existingCursor = parseAnnualFeeNoticeCursor(cursorRow?.value);
-    const targetCursor = annualFeeBillCursor(targetBill);
-    if (existingCursor && compareAnnualFeeNoticeCursor(targetCursor, existingCursor) <= 0) {
+    // 客户端只能确认屏幕上这一笔。另一个标签页已确认，或账单已更新时，刷新即可。
+    const next = nextAnnualFee(bills, cards, cursor);
+    if (!next || next.notice.billId !== input.billId || next.notice.chargeKey !== input.chargeKey) {
       res.json({ ok: true, updated: false });
       return;
     }
-
-    // 点击期间账单可能已经还款；只让仍未还的年费账单推动游标。
-    const eligibleRows = await prisma.bill.findMany({
-      where: {
-        annualFeeAmount: { gt: 0 },
-        paidStatus: { notIn: ['partial', 'paid'] },
-      },
-      select: { id: true, createdAt: true },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
-    const acknowledgeable = eligibleRows.filter((bill) => {
-      const candidate = annualFeeBillCursor(bill);
-      return (!existingCursor || compareAnnualFeeNoticeCursor(candidate, existingCursor) > 0)
-        && compareAnnualFeeNoticeCursor(candidate, targetCursor) <= 0;
-    });
-    const nextCursorBill = acknowledgeable[acknowledgeable.length - 1];
-    if (!nextCursorBill) {
-      res.json({ ok: true, updated: false });
-      return;
-    }
-
-    const nextValue = serializeAnnualFeeNoticeCursor(annualFeeBillCursor(nextCursorBill));
-    // 单条原子写确保多标签页同时确认时游标只向后推进。
-    await prisma.$executeRaw`
-      INSERT INTO \`AppSetting\` (\`key\`, \`value\`)
-      VALUES (${ANNUAL_FEE_NOTICE_CURSOR_KEY}, ${nextValue})
-      ON DUPLICATE KEY UPDATE \`value\` =
-        CASE WHEN \`value\` < ${nextValue} THEN ${nextValue} ELSE \`value\` END
-    `;
-    res.json({ ok: true, updated: true, acknowledgeThroughBillId: nextCursorBill.id });
+    const value = serializeAnnualFeeNoticeCursor(next.after);
+    const result = stored
+      ? await prisma.appSetting.updateMany({ where: { key, value: stored.value }, data: { value } })
+      : await prisma.appSetting.createMany({ data: [{ key, value }], skipDuplicates: true });
+    res.json({ ok: true, updated: result.count === 1 });
   }),
 );
 

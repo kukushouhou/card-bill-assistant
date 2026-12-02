@@ -2,24 +2,27 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import type { Prisma } from '../generated/prisma/client';
-import { addDays, daysBetween, fromYmd, today } from '../lib/dates';
+import { addDays, daysBetween, fromYmd, isValidYm, isValidYmd, today } from '../lib/dates';
 import { isOverdue, readOverdueBasis, remainingOf } from '../modules/bills/paid';
-import { ApiError, asyncHandler } from '../lib/errors';
+import { ApiError, asyncHandler, MAX_INT32, MAX_PAGE } from '../lib/errors';
 import { requireAuth } from './middleware';
 
 const router = Router();
 router.use(requireAuth);
 
+const queryPositiveInt = z.union([z.string().regex(/^\d+$/).transform(Number), z.number()])
+  .pipe(z.number().int().positive().max(MAX_INT32));
+
 const querySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   bank: z.string().trim().max(64).optional(),
-  cardId: z.coerce.number().int().positive().optional(),
-  billId: z.coerce.number().int().positive().optional(),
-  scopeBillId: z.coerce.number().int().positive().optional(),
-  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
-  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  cardId: queryPositiveInt.optional(),
+  billId: queryPositiveInt.optional(),
+  scopeBillId: queryPositiveInt.optional(),
+  period: z.string().refine(isValidYm, '非法账单期次').optional(),
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidYmd, '非法日历日期').optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidYmd, '非法日历日期').optional(),
   q: z.string().trim().max(100).optional(),
 }).refine((input) => !(input.billId && input.scopeBillId), '请选择本账单或历史明细');
 
@@ -76,7 +79,8 @@ router.get(
       prisma.billTransaction.findMany({
         where,
         include: {
-          bill: { include: { card: { select: { cardLast4: true } } } },
+          card: { select: { cardLast4: true, displayLast4: true } },
+          bill: { include: { card: { select: { cardLast4: true, displayLast4: true } } } },
           statementMailLog: { select: { bills: { select: { period: true, currency: true } } } },
         },
         orderBy: [
@@ -113,7 +117,15 @@ router.get(
         ...(row.statementMailLogId != null ? { statementShared: true } : {}),
         bankName: row.bankName,
         cardId: row.cardId,
-        cardLast4: row.cardLast4 ?? row.bill?.card.cardLast4 ?? null,
+        cardLast4:
+          [row.cardLast4, row.card?.displayLast4, row.card?.cardLast4, row.bill?.card.displayLast4, row.bill?.card.cardLast4].find(
+            (v) => v && v !== '----' && v !== '0000',
+          ) ??
+          row.cardLast4 ??
+          row.card?.displayLast4 ??
+          row.bill?.card.displayLast4 ??
+          row.bill?.card.cardLast4 ??
+          null,
         date: row.dateText,
         transactionDate: row.transactionDate?.toISOString() ?? null,
         description: row.description,

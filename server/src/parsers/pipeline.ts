@@ -55,12 +55,26 @@ export async function applyParsedBillsInTransaction(
   });
   const previousContext: PreviousBillContext = { rows: previousRows, usedIds: new Set(), sharedSequence: 0, preserveCardRuleIds };
   await tx.billTransaction.deleteMany({ where: { statementMailLogId: mailLogId } });
+  const hasOfficialDetails = bills.some((bill) => (bill.transactions?.length ?? 0) > 0);
+  if (!hasOfficialDetails && previousRows.length > 0) {
+    // 原地重解析无官方明细的正式账单时，先解绑此前归并入该账期的日度消费明细，由 reconcileCurrentCycleTransactions 重新归并，绝不物理删空
+    await tx.billTransaction.updateMany?.({
+      where: { billId: { in: previousRows.map((row) => row.id) }, dailyMailLogId: { not: null } },
+      data: { billId: null },
+    });
+  }
   const applied: AppliedBill[] = [];
   for (const bill of bills) {
     applied.push(await applyParsedBillInTransaction(tx, mailLogId, parserId, bill, previousContext));
   }
   await reconcileCurrentCycleTransactions(tx, bills, applied);
-  const sharedCurrencies = bills.filter((bill) => bill.transactions?.some((row) => row.statementShared)).map((bill) => bill.currency);
+  const sharedCurrencies = Array.from(
+    new Set(
+      bills
+        .filter((bill) => bill.transactions?.some((row) => row.statementShared))
+        .map((bill) => normalizeCurrency(bill.currency)),
+    ),
+  );
   if (sharedCurrencies.length) await tx.bill.updateMany({ where: { mailLogId, currency: { in: sharedCurrencies } }, data: { hasDetails: true } });
   const appliedIds = applied.map((row) => row.id);
   if (previousRows.some((row) => !appliedIds.includes(row.id))) {
@@ -123,6 +137,7 @@ async function applyParsedBillInTransaction(
   const statementDate = shanghaiMidnight(bill.statementDate);
   const dueDate = shanghaiMidnight(bill.dueDate);
   const period = bill.period;
+  const currency = normalizeCurrency(bill.currency);
     // 阶段 1：卡档案确定（空卡号按出账日匹配已有档案 / 真实卡号切归属）
     const business = bill.businessCards;
     const secondaryTails = new Set(business?.secondaryCardLast4s ?? []);
@@ -130,29 +145,41 @@ async function applyParsedBillInTransaction(
       (business?.supplementaryCards ?? []).map((card) => [card.cardLast4, card] as const),
     );
     const mobileTails = new Set(business?.mobileCardLast4s ?? []);
-    if (business) {
-      const observedTails = Array.from(new Set([
-        bill.cardLast4,
-        ...(bill.cardLast4s ?? []),
-        ...(bill.transactions ?? []).flatMap((transaction) => [
-          transaction.cardLast4,
-          transaction.sourceCardLast4,
-        ]),
-      ].filter((tail): tail is string => !!tail)));
-      if (observedTails.length > 0) {
-        const knownMobileAliases = await tx.cardAlias.findMany({
-          where: {
-            bankName: bill.bankName,
-            type: 'mobile',
-            cardLast4: { in: observedTails },
-            relationDate: { lte: statementDate },
-          },
-          select: { cardLast4: true },
-        });
-        for (const alias of knownMobileAliases ?? []) mobileTails.add(alias.cardLast4);
+    const mobileAliasPrimaryIds = new Map<string, number>();
+    const observedTails = Array.from(new Set([
+      bill.cardLast4,
+      ...(bill.cardLast4s ?? []),
+      ...(bill.transactions ?? []).flatMap((transaction) => [
+        transaction.cardLast4,
+        transaction.sourceCardLast4,
+      ]),
+    ].filter((tail): tail is string => !!tail)));
+    if (observedTails.length > 0) {
+      const knownMobileAliases = await tx.cardAlias?.findMany?.({
+        where: {
+          bankName: bill.bankName,
+          type: 'mobile',
+          cardLast4: { in: observedTails },
+        },
+        select: { cardLast4: true, primaryCardId: true },
+      });
+      for (const alias of knownMobileAliases ?? []) {
+        mobileTails.add(alias.cardLast4);
+        if (alias.primaryCardId != null) mobileAliasPrimaryIds.set(alias.cardLast4, alias.primaryCardId);
       }
     }
-    const businessPrimaryTail = business?.primaryCardLast4 ?? bill.cardLast4;
+    let businessPrimaryTail = business?.primaryCardLast4 ?? bill.cardLast4;
+    if (mobileTails.has(businessPrimaryTail)) {
+      const targetPrimaryId = mobileAliasPrimaryIds.get(businessPrimaryTail);
+      const primaryRows = targetPrimaryId != null
+        ? await tx.card.findMany({ where: { id: targetPrimaryId, hidden: false }, select: { cardLast4: true } })
+        : [];
+      if (primaryRows?.[0]?.cardLast4) {
+        businessPrimaryTail = primaryRows[0].cardLast4;
+      } else {
+        mobileTails.delete(businessPrimaryTail);
+      }
+    }
     const businessPrimaryTails = Array.from(new Set([
       businessPrimaryTail,
       ...(business?.additionalPrimaryCardLast4s ?? []),
@@ -172,15 +199,33 @@ async function applyParsedBillInTransaction(
 
     const resolved: ResolvedCard[] = [];
     let ownerCard: (typeof resolved)[number] | null = null;
+    let ownerCardHidden = false;
     let businessPrimaryId: number | null = null;
     const businessPrimaryIds = new Map<string, number>();
 
     for (const tail of tails) {
-      let card = await tx.card.findUnique({
+      const exactCard = await tx.card.findUnique({
         where: { bankName_cardLast4: { bankName: bill.bankName, cardLast4: tail } },
       });
-      // 隐藏卡不承接新账单
-      if (card?.hidden) card = null;
+      // 隐藏卡不承接新账单；但原地重解析已归属隐藏占位卡的历史邮件时保持原归属（不迁移历史账单、不触发 P2002）。
+      // 若库中存在可见的未完善 ---- 占位卡，先尝试匹配同银行可见真实卡（排除占位卡自身），未命中时再回退至该占位卡。
+      const pinnedToPreviousPlaceholder = Boolean(
+        exactCard && isPlaceholderTail(tail) && previousContext.rows.some((row) => row.cardId === exactCard.id),
+      );
+      const deferVisibleUnfinishedPlaceholder = Boolean(
+        exactCard
+        && !exactCard.hidden
+        && !pinnedToPreviousPlaceholder
+        && isPlaceholderTail(tail)
+        && exactCard.displayLast4 === UNKNOWN_CARD_TAIL,
+      );
+      let card = exactCard?.hidden
+        ? pinnedToPreviousPlaceholder
+          ? exactCard
+          : null
+        : deferVisibleUnfinishedPlaceholder
+          ? null
+          : exactCard;
 
       // 已完善占位卡：匹配尾号仍 ----，展示尾号与本次真号相同 → 必须升级匹配尾号
       if (!card && !isPlaceholderTail(tail)) {
@@ -197,11 +242,102 @@ async function applyParsedBillInTransaction(
         }
       }
 
-      // 无卡号账单（---- 占位）：按出账日/还款日规则匹配该银行已有可见档案
-      // （含用户已完善、匹配尾号仍占位的卡；匹配不到才新建 ---- 占位卡）
+      // 无卡号账单（---- 占位）：按出账日/还款日规则匹配该银行已有可见主卡/独立卡档案
+      // （排除副卡/附属卡与异持卡人；匹配不到才新建或恢复 ---- 占位卡）
+      let ownerCandidates: Awaited<ReturnType<typeof tx.card.findMany>> = [];
       if (!card && isPlaceholderTail(tail)) {
         const bankCards = await tx.card.findMany({ where: { bankName: bill.bankName, hidden: false } });
-        card = bankCards.find((c) => diffCardRule(c, bill.statementDate, bill.dueDate) === null) ?? null;
+        const realBankCards = bankCards.filter(
+          (c) => !(isPlaceholderTail(c.cardLast4) && c.displayLast4 === UNKNOWN_CARD_TAIL),
+        );
+        const incomingHolder = bill.holderName?.trim() || '';
+        const hasConflictingHolder = (c: (typeof bankCards)[number]) => {
+          const existingHolder = c.holderName?.trim() || '';
+          return Boolean(incomingHolder && existingHolder && incomingHolder !== existingHolder);
+        };
+        ownerCandidates = realBankCards.filter((c) => c.businessPrimaryId == null && !hasConflictingHolder(c));
+        const occupiedRows = ownerCandidates.length > 0
+          ? await tx.bill?.findMany?.({
+              where: {
+                cardId: { in: ownerCandidates.map((c) => c.id) },
+                period,
+                currency,
+              },
+              select: { cardId: true, mailLogId: true, source: true, amount: true, hasDetails: true },
+            })
+          : [];
+        const occupiedByOtherMailIds = new Set(
+          (occupiedRows ?? [])
+            .filter((row) => row.source !== 'auto-none' && row.mailLogId != null && row.mailLogId !== mailLogId)
+            .map((row) => row.cardId),
+        );
+        const pickBest = (list: typeof ownerCandidates) =>
+          list.find((c) => c.status === 'active' && c.isPrimary) ??
+          list.find((c) => c.status === 'active') ??
+          list[0] ??
+          null;
+        const exactRuleMatches = ownerCandidates.filter((c) => {
+          if (diffCardRule(c, bill.statementDate, bill.dueDate) !== null) return false;
+          // 匿名无卡号账单不得覆盖同账期已有其他邮件真实账单且持卡人非空或已含明细的真实卡
+          if (!incomingHolder && occupiedByOtherMailIds.has(c.id)) {
+            const existingRow = (occupiedRows ?? []).find((r) => r.cardId === c.id);
+            const hasDiffAmount = existingRow?.amount != null && Number(existingRow.amount) !== bill.amount;
+            const wouldLoseDetails = Boolean(existingRow?.hasDetails && !(bill.transactions?.length));
+            if (c.holderName?.trim() || hasDiffAmount || wouldLoseDetails) return false;
+          }
+          return true;
+        });
+        card = pickBest(exactRuleMatches);
+        // 存在未完善占位卡且同银行已有可见真实卡时，若跨大小月/节假日导致还款日微调未精确命中，
+        // 仅在同出账日（或户级账单显式同名持卡人）且目标卡当期未被其他邮件真实账单占用时挂回可见主卡，
+        // 严禁盲挂异出账日或覆盖其他卡当期已有真实账单与明细
+        if (!card && exactCard && ownerCandidates.length > 0) {
+          const freeCandidates = ownerCandidates.filter((c) => !occupiedByOtherMailIds.has(c.id));
+          const actualDay = dayOf(statementDate);
+          const { year, month } = monthParts(statementDate);
+          const sameStmtDay = (c: (typeof freeCandidates)[number]) =>
+            c.statementDay === actualDay || (actualDay < c.statementDay && actualDay === lastDayOfMonth(year, month));
+          const placeholderHolder = exactCard.holderName?.trim() || '';
+          const byStmt = freeCandidates.filter((c) => {
+            if (!sameStmtDay(c)) return false;
+            const cardHolder = c.holderName?.trim() || '';
+            if (!incomingHolder && cardHolder && placeholderHolder && cardHolder !== placeholderHolder) return false;
+            return true;
+          });
+          if (byStmt.length > 0) {
+            card = pickBest(byStmt);
+          } else if (isAccountBillParser(parserId) && incomingHolder) {
+            const byHolder = freeCandidates.filter((c) => (c.holderName?.trim() || '') === incomingHolder);
+            if (byHolder.length > 0) card = pickBest(byHolder);
+          }
+        }
+        if (!card && deferVisibleUnfinishedPlaceholder && exactCard) {
+          card = exactCard;
+        }
+      }
+
+      let revivedHiddenPlaceholder = false;
+      if (!card && exactCard?.hidden) {
+        if (!isPlaceholderTail(tail) && tail !== businessPrimaryTail) {
+          const alias = await tx.cardAlias?.findUnique?.({
+            where: { bankName_cardLast4: { bankName: bill.bankName, cardLast4: tail } },
+            select: { type: true },
+          });
+          if (alias?.type === 'mobile') {
+            mobileTails.add(tail);
+            continue;
+          }
+        }
+        const isSettledHistorical = bill.amount <= 0 || dueDate.getTime() < shanghaiMidnight(new Date()).getTime();
+        if (!isSettledHistorical) {
+          revivedHiddenPlaceholder = isPlaceholderTail(tail);
+          card = await tx.card.update({
+            where: { id: exactCard.id },
+            data: { hidden: false },
+          });
+        } else {
+          card = exactCard;
+        }
       }
       const isOwner = tail === businessPrimaryTail;
       const explicitBusinessRole = business
@@ -263,15 +399,35 @@ async function applyParsedBillInTransaction(
           dueRule?: string;
           dueDay?: number | null;
           dueOffsetDays?: number | null;
-          holderName?: string;
+          holderName?: string | null;
           businessRole?: string;
           businessPrimaryId?: number | null;
           businessRelationDate?: Date;
         } = {};
-        const preserveRule = previousContext.preserveCardRuleIds?.has(card.id)
-          || !!previousContext.preserveCardRuleIds && card.source === 'manual';
-        if (isOwner && !preserveRule) Object.assign(patch, diffCardRule(card, statementDate, dueDate) ?? {});
-        if (!card.holderName && (mappedName || extracted)) patch.holderName = mappedName || extracted!;
+        const candidateRulePatch = isOwner ? diffCardRule(card, statementDate, dueDate) : null;
+        let preserveRule = Boolean(
+          previousContext.preserveCardRuleIds?.has(card.id)
+          || (previousContext.preserveCardRuleIds && card.source === 'manual')
+          || (card.hidden && !pinnedToPreviousPlaceholder),
+        );
+        if (candidateRulePatch && !preserveRule && !revivedHiddenPlaceholder) {
+          const newerBill = await tx.bill.findFirst?.({
+            where: {
+              OR: [{ cardId: card.id }, { cards: { some: { cardId: card.id } } }],
+              source: 'email',
+              statementDate: { gt: statementDate },
+            },
+            select: { id: true },
+          });
+          if (newerBill) preserveRule = true;
+        }
+        if (candidateRulePatch && !preserveRule) Object.assign(patch, candidateRulePatch);
+        const nextHolder = mappedName || extracted || null;
+        if (revivedHiddenPlaceholder) {
+          if ((card.holderName ?? null) !== nextHolder) patch.holderName = nextHolder;
+        } else if (!card.holderName && nextHolder && !card.hidden) {
+          patch.holderName = nextHolder;
+        }
         if (
           explicitBusinessRole
           && (!card.businessRelationDate || statementDate.getTime() >= card.businessRelationDate.getTime())
@@ -282,7 +438,7 @@ async function applyParsedBillInTransaction(
         }
         if (Object.keys(patch).length) {
           await tx.card.update({ where: { id: card.id }, data: patch });
-          if (patch.holderName) card.holderName = patch.holderName;
+          if ('holderName' in patch) card.holderName = patch.holderName ?? null;
           console.log(`[pipeline] 规则更新: ${bill.bankName}(${tail}) ${JSON.stringify(patch)}`);
         }
       }
@@ -303,16 +459,18 @@ async function applyParsedBillInTransaction(
       if (explicitBusinessRole === 'primary') businessPrimaryIds.set(tail, row.id);
       if (isOwner) {
         ownerCard = row;
+        ownerCardHidden = card.hidden === true;
         if (business) businessPrimaryId = row.id;
       }
     }
 
-    if (business && ownerCard) {
+    if (business && ownerCard && !ownerCardHidden) {
       for (const mobileTail of mobileTails) {
         const existingAlias = await tx.cardAlias.findUnique({
           where: { bankName_cardLast4: { bankName: bill.bankName, cardLast4: mobileTail } },
         });
-        if (!existingAlias || statementDate.getTime() >= existingAlias.relationDate.getTime()) {
+        const isCurrentRelation = !existingAlias || statementDate.getTime() >= existingAlias.relationDate.getTime();
+        if (isCurrentRelation) {
           await tx.cardAlias.upsert({
             where: { bankName_cardLast4: { bankName: bill.bankName, cardLast4: mobileTail } },
             create: {
@@ -324,14 +482,26 @@ async function applyParsedBillInTransaction(
             },
             update: { primaryCardId: ownerCard.id, relationDate: statementDate, type: 'mobile' },
           });
-        }
-        const staleCard = await tx.card.findUnique({
-          where: { bankName_cardLast4: { bankName: bill.bankName, cardLast4: mobileTail } },
-        });
-        if (staleCard && staleCard.id !== ownerCard.id && !staleCard.hidden) {
-          await tx.card.update({
-            where: { id: staleCard.id },
-            data: { hidden: true, isPrimary: false, primaryManual: false },
+          const staleCard = await tx.card.findUnique({
+            where: { bankName_cardLast4: { bankName: bill.bankName, cardLast4: mobileTail } },
+          });
+          if (staleCard && staleCard.id !== ownerCard.id && !staleCard.hidden) {
+            await tx.card.update({
+              where: { id: staleCard.id },
+              data: { hidden: true, isPrimary: false, primaryManual: false },
+            });
+          }
+          await tx.billTransaction.updateMany?.({
+            where: {
+              billId: null,
+              dailyMailLogId: { not: null },
+              bankName: bill.bankName,
+              OR: [
+                { cardId: null, cardLast4: mobileTail },
+                ...(staleCard && staleCard.id !== ownerCard.id ? [{ cardId: staleCard.id }] : []),
+              ],
+            },
+            data: { cardId: ownerCard.id },
           });
         }
       }
@@ -351,16 +521,33 @@ async function applyParsedBillInTransaction(
     }
     const parsedBusinessPrimaryIds = [...businessPrimaryIds.values()];
     if (parsedBusinessPrimaryIds.length > 0) {
-      await tx.card.updateMany({
-        where: { businessPrimaryId: { in: parsedBusinessPrimaryIds },
-          ...(previousContext.preserveCardRuleIds ? { id: { notIn: [...previousContext.preserveCardRuleIds] }, source: { not: 'manual' } } : {}) },
-        data: {
-          statementDay: rule.statementDay,
-          dueRule: rule.dueRule,
-          dueDay: rule.dueDay,
-          dueOffsetDays: rule.dueOffsetDays,
+      const newerPrimaryBill = await tx.bill.findFirst?.({
+        where: {
+          OR: [
+            { cardId: { in: parsedBusinessPrimaryIds } },
+            { cards: { some: { cardId: { in: parsedBusinessPrimaryIds } } } },
+          ],
+          source: 'email',
+          statementDate: { gt: statementDate },
         },
+        select: { id: true },
       });
+      if (!newerPrimaryBill) {
+        await tx.card.updateMany({
+          where: {
+            businessPrimaryId: { in: parsedBusinessPrimaryIds },
+            ...(previousContext.preserveCardRuleIds
+              ? { id: { notIn: [...previousContext.preserveCardRuleIds] }, source: { not: 'manual' } }
+              : {}),
+          },
+          data: {
+            statementDay: rule.statementDay,
+            dueRule: rule.dueRule,
+            dueDay: rule.dueDay,
+            dueOffsetDays: rule.dueOffsetDays,
+          },
+        });
+      }
     }
 
     // 阶段 3：本封账单套卡配置——多卡时优先显示卡 = 手动钉住压过自动 → priority 降序 → id 升序
@@ -396,7 +583,6 @@ async function applyParsedBillInTransaction(
     const autoPaid = bill.amount <= 0 || dueDate.getTime() < shanghaiMidnight(new Date()).getTime();
 
     const billOwnerId = ownerCard?.id ?? primaryCard.id;
-    const currency = normalizeCurrency(bill.currency);
     const previousBill = previousContext.rows.find((row) => (
       !previousContext.usedIds.has(row.id)
       && row.period === period
@@ -556,7 +742,15 @@ async function applyParsedBillInTransaction(
         },
       };
     });
-    await tx.billTransaction.deleteMany({ where: { billId: billRow.id } });
+    if (transactions.length > 0) {
+      await tx.billTransaction.deleteMany({ where: { billId: billRow.id } });
+    } else {
+      await tx.billTransaction.updateMany?.({
+        where: { billId: billRow.id, dailyMailLogId: { not: null } },
+        data: { billId: null },
+      });
+      await tx.billTransaction.deleteMany({ where: { billId: billRow.id, dailyMailLogId: null } });
+    }
     if (resolvedTransactions.length > 0) {
       await tx.billTransaction.createMany({ data: resolvedTransactions.map((transaction) => transaction.data) });
     }
@@ -578,7 +772,7 @@ async function applyParsedBillInTransaction(
 
     // 阶段 6：多卡一户银行（billScope 'account'）——本期账单未覆盖的同户卡确认无账单，
     // 落「无需还款」零账单；户内规则以最新账单为准传播（复用阶段 2 的 updateMany 模式）。
-    if (isAccountBillParser(parserId)) {
+    if (isAccountBillParser(parserId) && !ownerCardHidden) {
       const zeroCount = await createSiblingZeroBills(tx, {
         bankName: bill.bankName,
         period,
@@ -587,6 +781,7 @@ async function applyParsedBillInTransaction(
         currency,
         excludeCardIds: cardIds,
         holderName: ownerCard?.holderName ?? primaryCard.holderName ?? null,
+        preserveCardRuleIds: previousContext.preserveCardRuleIds,
       });
       if (zeroCount > 0) {
         console.log(`[pipeline] 户级零账单: ${bill.bankName} ${period} ${currency} 补 ${zeroCount} 张卡本期无需还款`);
@@ -607,6 +802,7 @@ export interface AccountZeroBillInput {
   excludeCardIds: number[];
   /** 账单归属卡的持卡人姓名；为空视为户身份不明，整体跳过 */
   holderName: string | null;
+  preserveCardRuleIds?: ReadonlySet<number>;
 }
 
 /**
@@ -633,6 +829,7 @@ export async function createSiblingZeroBills(
       holderName: true,
       currency: true,
       status: true,
+      source: true,
       businessRole: true,
       businessPrimaryId: true,
       statementDay: true,
@@ -663,17 +860,36 @@ export async function createSiblingZeroBills(
   const household = candidates.filter((card) => identityOf(card) === holder);
   if (household.length === 0) return 0;
 
-  // 规则传播：以最新账单为准，同户全部可见卡统一账期规则
-  const rule = inferCardRule(input.statementDate, input.dueDate);
-  await tx.card.updateMany({
-    where: { id: { in: household.map((card) => card.id) } },
-    data: {
-      statementDay: rule.statementDay,
-      dueRule: rule.dueRule,
-      dueDay: rule.dueDay,
-      dueOffsetDays: rule.dueOffsetDays,
+  const statementDate = shanghaiMidnight(input.statementDate);
+  const dueDate = shanghaiMidnight(input.dueDate);
+
+  // 原地重解析往期历史账单时：若同户已存在更新账期邮件账单，既不覆盖最新账期规则，也不向历史月份回填零账单
+  const newerHouseholdBill = await tx.bill.findFirst?.({
+    where: {
+      cardId: { in: household.map((card) => card.id) },
+      source: 'email',
+      statementDate: { gt: statementDate },
     },
+    select: { id: true },
   });
+  if (newerHouseholdBill) return 0;
+
+  // 规则传播：以最新账单为准，同户全部可见卡统一账期规则（历史恢复迁移受保护卡片除外）
+  const rule = inferCardRule(input.statementDate, input.dueDate);
+  const ruleTargetIds = household
+    .filter((card) => !input.preserveCardRuleIds?.has(card.id) && !(input.preserveCardRuleIds && card.source === 'manual'))
+    .map((card) => card.id);
+  if (ruleTargetIds.length > 0) {
+    await tx.card.updateMany({
+      where: { id: { in: ruleTargetIds } },
+      data: {
+        statementDay: rule.statementDay,
+        dueRule: rule.dueRule,
+        dueDay: rule.dueDay,
+        dueOffsetDays: rule.dueOffsetDays,
+      },
+    });
+  }
 
   const excluded = new Set(input.excludeCardIds);
   const zeroCandidates = household.filter(
@@ -693,8 +909,6 @@ export async function createSiblingZeroBills(
   const billed = new Set<number>([...ownBills, ...linkedBills].map((row) => row.cardId));
   const targets = zeroCandidates.filter((card) => !billed.has(card.id));
 
-  const statementDate = shanghaiMidnight(input.statementDate);
-  const dueDate = shanghaiMidnight(input.dueDate);
   for (const card of targets) {
     await tx.bill.upsert({
       where: { cardId_period_currency: { cardId: card.id, period: input.period, currency: input.currency } },
@@ -801,18 +1015,99 @@ async function reconcileCurrentCycleTransactions(
   if (rows.length === 0) return;
 
   const fallback = applied.find((row) => row.currency === 'CNY') ?? applied[0]!;
-  const nextSequence = new Map<number, number>(applied.map((row) => [row.id, 0]));
+  // 同一 dailyMailLogId 可能含双币种、乱序或跨账单日分段的交易：先收集区间外同源已占用的 sequence，
+  // 分配严格单调递增且避开外部同源占用的目标 sequence，并在同源重排时先做负数暂存避让，杜绝 @@unique([dailyMailLogId, sequence]) 冲突
+  const countByDailyMailLog = new Map<number, number>();
+  const dailyMailLogIds: number[] = [];
+  const rowIdSet = new Set<number>();
   for (const row of rows) {
+    rowIdSet.add(row.id);
+    if (row.dailyMailLogId != null) {
+      if (!countByDailyMailLog.has(row.dailyMailLogId)) dailyMailLogIds.push(row.dailyMailLogId);
+      countByDailyMailLog.set(row.dailyMailLogId, (countByDailyMailLog.get(row.dailyMailLogId) ?? 0) + 1);
+    }
+  }
+  const externalSeqByDailyLog = new Map<number, Set<number>>();
+  let minExternalSeq = 0;
+  if (dailyMailLogIds.length > 0) {
+    const siblingDailyRows = (
+      (await tx.billTransaction.findMany({
+        where: {
+          dailyMailLogId: { in: dailyMailLogIds },
+          id: { notIn: Array.from(rowIdSet) },
+        },
+        select: { id: true, dailyMailLogId: true, sequence: true },
+      })) ?? []
+    ).filter((r) => !rowIdSet.has(r.id));
+    for (const ext of siblingDailyRows) {
+      if (ext.dailyMailLogId == null) continue;
+      let set = externalSeqByDailyLog.get(ext.dailyMailLogId);
+      if (!set) {
+        set = new Set<number>();
+        externalSeqByDailyLog.set(ext.dailyMailLogId, set);
+      }
+      set.add(ext.sequence);
+      if (ext.sequence < minExternalSeq) minExternalSeq = ext.sequence;
+    }
+  }
+  const plannedSequences: number[] = [];
+  let seqCursor = 0;
+  for (const row of rows) {
+    const extOccupied = row.dailyMailLogId != null ? externalSeqByDailyLog.get(row.dailyMailLogId) : undefined;
+    while (extOccupied?.has(seqCursor)) seqCursor++;
+    plannedSequences.push(seqCursor);
+    seqCursor++;
+  }
+  const needsTempSequenceShift = rows.some(
+    (row, idx) =>
+      row.dailyMailLogId != null
+      && (countByDailyMailLog.get(row.dailyMailLogId) ?? 0) > 1
+      && row.sequence !== plannedSequences[idx],
+  );
+  if (needsTempSequenceShift) {
+    for (let idx = 0; idx < rows.length; idx++) {
+      await tx.billTransaction.update({
+        where: { id: rows[idx]!.id },
+        data: { sequence: minExternalSeq - 1 - idx },
+      });
+    }
+  }
+  const assignedCountByBill = new Map<number, number>();
+  for (let idx = 0; idx < rows.length; idx++) {
+    const row = rows[idx]!;
     const target = applied.find((item) => item.currency === normalizeCurrency(row.currency)) ?? fallback;
     let cardId = row.cardId;
     if (row.cardLast4 && !isPlaceholderTail(row.cardLast4)) {
       cardId = target.cardByTail.get(row.cardLast4) ?? null;
       if (cardId == null) {
+        const alias = await tx.cardAlias?.findUnique?.({
+          where: { bankName_cardLast4: { bankName, cardLast4: row.cardLast4 } },
+          select: { type: true, primaryCardId: true },
+        });
+        if (alias?.type === 'mobile' && alias.primaryCardId != null) {
+          const primaryCard = await tx.card.findUnique({
+            where: { id: alias.primaryCardId },
+            select: { id: true, hidden: true },
+          });
+          if (primaryCard && !primaryCard.hidden) {
+            cardId = primaryCard.id;
+          }
+        }
+      }
+      if (cardId == null) {
         const card = await tx.card.findUnique({
           where: { bankName_cardLast4: { bankName, cardLast4: row.cardLast4 } },
-          select: { id: true },
+          select: { id: true, hidden: true },
         });
-        cardId = card?.id ?? null;
+        if (card && !card.hidden) {
+          cardId = card.id;
+        } else if (row.cardId != null) {
+          const existingOwner = await tx.card.findUnique({
+            where: { id: row.cardId },
+            select: { id: true, hidden: true },
+          });
+          cardId = existingOwner && !existingOwner.hidden ? existingOwner.id : null;
+        }
       }
     } else {
       cardId = target.preferredId;
@@ -824,15 +1119,14 @@ async function reconcileCurrentCycleTransactions(
         update: {},
       });
     }
-    const sequence = nextSequence.get(target.id) ?? 0;
-    nextSequence.set(target.id, sequence + 1);
+    assignedCountByBill.set(target.id, (assignedCountByBill.get(target.id) ?? 0) + 1);
     await tx.billTransaction.update({
       where: { id: row.id },
-      data: { billId: target.id, cardId, sequence },
+      data: { billId: target.id, cardId, sequence: plannedSequences[idx]! },
     });
   }
   for (const target of applied) {
-    if ((nextSequence.get(target.id) ?? 0) === 0) continue;
+    if ((assignedCountByBill.get(target.id) ?? 0) === 0) continue;
     await tx.bill.update({ where: { id: target.id }, data: { hasDetails: true } });
   }
 }
@@ -851,24 +1145,41 @@ export async function applyCurrentCycleTransactions(
       if (finalized > 0) return finalized;
 
       await tx.billTransaction.deleteMany({ where: { dailyMailLogId: mailLogId, billId: null } });
+      // 与 reconcileCurrentCycleTransactions 的已结账期上界（出账日 23:59:59.999）严格对齐，避免账单日当天消费落入两期缝隙
+      const afterStatementEnd = afterStatementDate == null
+        ? null
+        : new Date(shanghaiMidnight(afterStatementDate).getTime() + 86_400_000 - 1);
       let created = 0;
+      let nextSequence = 0;
       for (const batch of batches) {
         const eligible = batch.transactions.filter(
-          (transaction) => afterStatementDate == null || transaction.transactionAt > afterStatementDate,
+          (transaction) => afterStatementEnd == null || transaction.transactionAt > afterStatementEnd,
         );
         if (eligible.length === 0) continue;
         const cardIds = new Map<string, number>();
         for (const transaction of eligible) {
           const tail = transaction.cardLast4 ?? null;
           if (!tail || cardIds.has(tail)) continue;
+          const alias = await tx.cardAlias?.findUnique?.({
+            where: { bankName_cardLast4: { bankName: batch.bankName, cardLast4: tail } },
+            select: { type: true, primaryCardId: true },
+          });
+          if (alias?.type === 'mobile') {
+            const primary = await tx.card.findMany({
+              where: { id: alias.primaryCardId, hidden: false },
+              select: { id: true },
+            });
+            if (primary?.[0]) cardIds.set(tail, primary[0].id);
+            continue;
+          }
           const card = await tx.card.findUnique({
             where: { bankName_cardLast4: { bankName: batch.bankName, cardLast4: tail } },
-            select: { id: true },
+            select: { id: true, hidden: true },
           });
-          if (card) cardIds.set(tail, card.id);
+          if (card && !card.hidden) cardIds.set(tail, card.id);
         }
         await tx.billTransaction.createMany({
-          data: eligible.map((transaction, sequence) => ({
+          data: eligible.map((transaction) => ({
             billId: null, statementMailLogId: null,
             bankName: batch.bankName,
             dailyMailLogId: mailLogId,
@@ -881,7 +1192,7 @@ export async function applyCurrentCycleTransactions(
             currency: normalizeCurrency(transaction.currency),
             originalAmount: null,
             originalCurrency: null,
-            sequence,
+            sequence: nextSequence++,
           })),
         });
         created += eligible.length;

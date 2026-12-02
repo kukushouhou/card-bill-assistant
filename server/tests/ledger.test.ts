@@ -283,11 +283,18 @@ describe('buildTrend 金额走势', () => {
     ]);
   });
 
-  it('同月多卡合计，金额 null 的账单不计入合计但计数', () => {
+  it('同月多卡合计，金额 null 的账单不计入合计但计数；全月仅未知金额账单时 total 保持 null 不伪造 0', () => {
     const b1 = makeBill({ id: 1, period: '2026-08', amount: 100 });
     const b2 = makeBill({ id: 2, cardId: 2, period: '2026-08', amount: null });
     const items = buildTrend([b1, b2], 1, fromYmd('2026-08-10'));
     expect(items[0]).toEqual({ period: '2026-08', total: 100, count: 2 });
+
+    const onlyNull = buildTrend([b2], 1, fromYmd('2026-08-10'));
+    expect(onlyNull[0]).toEqual({ period: '2026-08', total: null, count: 1 });
+
+    const paidNull = makeBill({ id: 3, cardId: 3, period: '2026-08', amount: null, paidStatus: 'paid' });
+    const paidNullTrend = buildTrend([paidNull], 1, fromYmd('2026-08-10'));
+    expect(paidNullTrend[0]).toEqual({ period: '2026-08', total: null, count: 1 });
   });
 
   it('金额合计保留两位小数', () => {

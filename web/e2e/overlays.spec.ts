@@ -16,8 +16,9 @@ for (const skin of ['modern', 'warm-ledger']) for (const mode of ['light', 'dark
     await expect(page.locator('.custom-reminder-form')).toBeVisible(); await page.screenshot({ path: directory + '/reminder-editor.png', fullPage: true, animations: 'disabled' });
     await page.goto('/cards'); await page.locator('.bank-card').first().locator('.bank-card-eye').click();
     await expect(page.getByPlaceholder('6 位数字 PIN')).toBeVisible(); await page.screenshot({ path: directory + '/pin.png', fullPage: true, animations: 'disabled' });
-    const migration = { key: 'demo-update', title: '更新账单显示', description: '整理历史账单的显示信息，原有还款记录会保留。', mode: 'required', targetVersion: '0.3.2', executeLabel: '确认更新' };
-    await request.post('/__fixture', { data: { upgrade: { fromVersion: '0.3.1', toVersion: '0.3.2', status: 'awaiting_decision', hasRequired: true, migrations: [migration], tasks: [{ ...migration, status: 'awaiting_decision', total: 10, processed: 0 }] } } });
+    const { version: currentVersion } = await (await request.get('/api/app')).json();
+    const migration = { key: 'demo-update', title: '更新账单显示', description: '整理历史账单的显示信息，原有还款记录会保留。', mode: 'required', targetVersion: currentVersion, executeLabel: '确认更新' };
+    await request.post('/__fixture', { data: { upgrade: { fromVersion: '0.3.1', toVersion: currentVersion, status: 'awaiting_decision', hasRequired: true, migrations: [migration], tasks: [{ ...migration, status: 'awaiting_decision', total: 10, processed: 0 }] } } });
     await page.goto('/bills'); const upgrade = page.getByRole('dialog').filter({ hasText: '系统升级' }); await expect(upgrade).toBeVisible();
     // 必选迁移的确认动作统一在弹窗底部「确认并继续」，条目内只展示「必须更新」状态
     await expect(upgrade.getByRole('button', { name: '确认并继续', exact: true })).toBeVisible();

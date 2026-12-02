@@ -238,7 +238,7 @@
 .settings-about-notice { color: var(--warning); }
 .settings-about-security { color: var(--success); }
 .settings-about-footer { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 32px; font-size: 12px; line-height: 1.8; color: var(--text-secondary); }
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .settings-about-intro { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings-about-brand h3 { margin-bottom: 4px; font-size: 17px; }
   .settings-about .settings-about-tagline { font-size: 13px; }

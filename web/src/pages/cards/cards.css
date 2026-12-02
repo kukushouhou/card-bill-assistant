@@ -115,11 +115,16 @@
 
   .cards-mobile-bank-card .bank-card-no {
     min-width: 0;
-    font-size: clamp(18px, 6vw, 22px);
-    letter-spacing: clamp(2px, 1.2vw, 5px);
+    font-size: clamp(16px, 4.8vw, 21px);
+    letter-spacing: clamp(1.5px, 0.8vw, 4px);
   }
 
-  .cards-mobile-bank-card .bank-card-no > span:first-child {
+  .cards-mobile-bank-card .bank-card-no .bank-card-no-full {
+    font-size: 15px;
+    letter-spacing: 2px;
+  }
+
+  .cards-mobile-bank-card .bank-card-no > span.bank-card-no-full {
     min-width: 0;
     overflow-wrap: anywhere;
   }
@@ -398,8 +403,13 @@
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-no {
     margin-block: 12px 10px;
-    font-size: 19px;
-    letter-spacing: 4px;
+    font-size: clamp(15px, 4.6vw, 19px);
+    letter-spacing: clamp(1.2px, 0.8vw, 4px);
+  }
+
+  .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-no .bank-card-no-full {
+    font-size: 14px;
+    letter-spacing: 1.5px;
   }
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-secret-value,
@@ -672,6 +682,16 @@
   .cards-mobile-virtual-row,
   .cards-mobile-group-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cards-mobile-bank-card .bank-card-no {
+    font-size: clamp(18px, calc(2.4vw + 0.7px), 22px);
+    letter-spacing: clamp(2.5px, calc(1vw - 4.7px), 5px);
+  }
+
+  .cards-mobile-bank-card .bank-card-no .bank-card-no-full {
+    font-size: 15px;
+    letter-spacing: 2px;
   }
 }
 

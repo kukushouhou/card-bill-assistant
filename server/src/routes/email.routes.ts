@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { ApiError, asyncHandler } from '../lib/errors';
+import { ApiError, asyncHandler, MAX_INT32, MAX_PAGE, parsePositiveInt } from '../lib/errors';
 import { requireAuth } from './middleware';
 import {
+  acquireEmailAccountLock,
+  clearHistorySyncState,
   encryptAuthPassword,
   syncAccount,
   testConnection,
@@ -86,7 +88,7 @@ router.post(
 // 更新（authPassword 可选；syncDaysBack / enabled 可改）
 // 多邮箱设置与单邮箱编辑共用同一字段校验、IMAP 验证和授权码加密；不启动任何迁移。
 router.put('/accounts/configurations', asyncHandler(async (req, res) => {
-  const { accounts } = z.object({ accounts: z.array(accountUpdateSchema.extend({ id: z.number().int().positive() })).min(1)
+  const { accounts } = z.object({ accounts: z.array(accountUpdateSchema.extend({ id: z.number().int().positive().max(MAX_INT32) })).min(1)
     .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, '邮箱配置重复') }).parse(req.body);
   const existing = await prisma.emailAccount.findMany({ where: { id: { in: accounts.map(row => row.id) } } });
   if (existing.length !== accounts.length) throw new ApiError(409, '邮箱账户已变化，请刷新后重新设置');
@@ -99,11 +101,25 @@ router.put('/accounts/configurations', asyncHandler(async (req, res) => {
       authPassword: input.authPassword ?? decrypt(config.encryptionKey, Buffer.from(account.authPasswordEnc)),
     } };
   });
+  const normalizedEmails = prepared.map(row => row.params.email.trim().toLowerCase());
+  if (new Set(normalizedEmails).size !== normalizedEmails.length) {
+    throw new ApiError(409, '该邮箱已被其他账户使用');
+  }
+  const targetIds = prepared.map(row => row.id);
+  const targetEmails = prepared.map(row => row.params.email);
+  if (typeof prisma.emailAccount.findFirst === 'function') {
+    const dup = await prisma.emailAccount.findFirst({ where: { email: { in: targetEmails }, id: { notIn: targetIds } } });
+    if (dup) throw new ApiError(409, '该邮箱已被其他账户使用');
+  }
   const tested = await Promise.allSettled(prepared.map(row => testConnection(row.params)));
   const failed = prepared.filter((_row, i) => tested[i].status === 'rejected');
   if (failed.length) throw new ApiError(400, `以下邮箱无法连接：${failed.map(row => row.params.email).join('、')}。请检查连接信息及授权码。`);
   // 所有邮箱均验证通过才原子保存；任一项失败时保留原配置，授权码不返回前端。
   await prisma.$transaction(async tx => {
+    if (typeof tx.emailAccount?.findFirst === 'function') {
+      const conflict = await tx.emailAccount.findFirst({ where: { email: { in: targetEmails }, id: { notIn: targetIds } } });
+      if (conflict) throw new ApiError(409, '该邮箱已被其他账户使用');
+    }
     for (const { id, params } of prepared) {
       const { authPassword, ...fields } = params;
       await tx.emailAccount.update({ where: { id }, data: { ...fields, authPasswordEnc: encryptAuthPassword(authPassword) } });
@@ -115,13 +131,13 @@ router.put('/accounts/configurations', asyncHandler(async (req, res) => {
 router.put(
   '/accounts/:id',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
     const account = await prisma.emailAccount.findUnique({ where: { id } });
     if (!account) throw new ApiError(404, '邮箱账户不存在');
     const input = accountUpdateSchema.parse(req.body);
 
     if (input.email && input.email !== account.email) {
-      const dup = await prisma.emailAccount.findFirst({ where: { email: input.email } });
+      const dup = await prisma.emailAccount.findFirst({ where: { email: input.email, id: { not: id } } });
       if (dup) throw new ApiError(409, '该邮箱已被其他账户使用');
     }
     await prisma.emailAccount.update({
@@ -144,11 +160,17 @@ router.put(
 router.delete(
   '/accounts/:id',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
-    const account = await prisma.emailAccount.findUnique({ where: { id } });
-    if (!account) throw new ApiError(404, '邮箱账户不存在');
-    await prisma.emailAccount.delete({ where: { id } });
-    res.json({ ok: true });
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
+    const release = acquireEmailAccountLock(id);
+    try {
+      const account = await prisma.emailAccount.findUnique({ where: { id } });
+      if (!account) throw new ApiError(404, '邮箱账户不存在');
+      await prisma.emailAccount.delete({ where: { id } });
+      clearHistorySyncState(id);
+      res.json({ ok: true });
+    } finally {
+      release();
+    }
   }),
 );
 
@@ -156,7 +178,7 @@ router.delete(
 router.put(
   '/accounts/:id/enabled',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
     const account = await prisma.emailAccount.findUnique({ where: { id } });
     if (!account) throw new ApiError(404, '邮箱账户不存在');
     const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
@@ -179,7 +201,7 @@ router.post(
 router.post(
   '/accounts/:id/sync',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
     const summary = await syncAccount(id);
     res.json(summary);
   }),
@@ -190,9 +212,14 @@ router.post(
 router.get(
   '/logs',
   asyncHandler(async (req, res) => {
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
-    const accountId = req.query.accountId ? Number(req.query.accountId) : undefined;
+    const rawPage = Number(req.query.page);
+    const rawPageSize = Number(req.query.pageSize);
+    const page = Math.min(MAX_PAGE, Math.max(1, Number.isFinite(rawPage) ? Math.trunc(rawPage) : 1));
+    const pageSize = Math.min(100, Math.max(1, Number.isFinite(rawPageSize) ? Math.trunc(rawPageSize) : 20));
+    const accountId =
+      req.query.accountId !== undefined && req.query.accountId !== ''
+        ? parsePositiveInt(req.query.accountId, '邮箱 ID')
+        : undefined;
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     // 默认排除未匹配，includeUnmatched=1 时才展示
     const includeUnmatched = req.query.includeUnmatched === '1';
@@ -255,7 +282,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const { accountId, limit, parserId, sinceDays } = z
       .object({
-        accountId: z.number().int().positive(),
+        accountId: z.number().int().positive().max(MAX_INT32),
         limit: z.number().int().min(1).max(1000).default(20),
         parserId: z.string().optional(),
         sinceDays: z.number().int().min(1).max(365).optional(),
@@ -270,20 +297,26 @@ router.post(
 router.get(
   '/accounts/:id/messages/:uid',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
-    const uid = Number(req.params.uid);
-    if (!Number.isInteger(uid) || uid < 1) throw new ApiError(400, '非法 UID');
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
+    const uid = parsePositiveInt(req.params.uid, 'UID');
     res.json(await fetchMailBody(id, uid));
   }),
 );
 
-// 重新同步：清除同步日志并重置游标，重新拉取近 N 天邮件（解析器上新后回灌历史）
+// 重新同步：按所选范围（近 1 个月 / 近 3 个月 / 全部邮件）重新读取并原地更新记录
 router.post(
   '/accounts/:id/resync',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
-    const summary = await resyncAccount(id);
-    res.json(summary);
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
+    const { scope } = z
+      .object({ scope: z.enum(['1m', '3m', 'all']).default('3m') })
+      .parse(req.body ?? {});
+    const result = await resyncAccount(id, scope);
+    if (result.mode === 'history') {
+      res.status(202).json(result);
+      return;
+    }
+    res.json(result);
   }),
 );
 
@@ -291,7 +324,7 @@ router.post(
 router.post(
   '/accounts/:id/history-sync',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
     const state = await startHistorySync(id);
     res.status(202).json(state);
   }),
@@ -301,7 +334,7 @@ router.post(
 router.get(
   '/accounts/:id/history-sync',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '邮箱 ID');
     res.json(getHistorySyncState(id));
   }),
 );

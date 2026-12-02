@@ -289,117 +289,312 @@ export interface CustomReminder extends CustomReminderInput {
   nextDates: string[];
 }
 
-/** 今日提醒事件（含结构化字段，供前端快速标记还款） */
-export interface ReminderEvent {
-  type: 'card_due' | 'card_statement' | 'card_fee' | 'custom';
-  cardId?: number;
-  refId?: number;
-  occurrenceId?: number;
-  businessType?: CustomReminderBusinessType;
-  bankName?: string;
-  cardLast4?: string;
-  /** 相关账期（card_fee 为年费计入的账期） */
-  period?: string | null;
-  title: string;
-  body: string;
-  fireDate: string;
-  /** 该期还款日 */
-  dueDate?: string | null;
-  billId?: number | null;
-  hasBill?: boolean;
-  amount?: number | null;
-  minAmount?: number | null;
-  currency?: string | null;
-  paidStatus?: string | null;
-  /** 已还金额（partial 时有意义；full 时等于应还金额） */
-  paidAmount?: number | null;
-  /** 合并账单共享卡数（含主卡，1=普通账单） */
-  linkedCount?: number;
-  targetDate?: string;
-}
-
-export interface UpcomingItem {
-  /** 列表稳定唯一键，由提醒来源与账期/日期组成 */
-  sourceKey: string;
-  date: string;
-  type: 'due' | 'statement' | 'custom' | 'fee';
-  title: string;
-  detail: string;
-  amount: number | null;
-  minAmount: number | null;
-  /** 本期年费（正数非退还合计），null=无 */
-  annualFeeAmount: number | null;
-  currency: string | null;
-  /** 是否已结清（null=无账单） */
-  paid: boolean | null;
-  /** 三态还款状态：'paid' | 'partial' | 'unpaid'（null=无账单） */
-  paidStatus: string | null;
-  /** 已还金额（partial 时有意义；full 时等于应还金额） */
-  paidAmount: number | null;
-  daysLeft: number;
-  hasBill: boolean;
-  cardId?: number;
-  billId?: number | null;
-  period?: string | null;
-  /** 合并账单共享卡数（含主卡，1=普通账单） */
-  linkedCount?: number;
-  customOccurrenceId?: number | null;
-  customBusinessType?: CustomReminderBusinessType | null;
-  customAction?: 'complete' | 'pay' | null;
-  actionable?: boolean;
-}
-
-/** 今日待办行（仪表盘）：还款日 < 今天+3 天的未还账期，按还款日升序 */
-export interface TodoItem {
-  recordType: 'card' | 'custom';
-  action: 'card_payment' | 'custom_payment' | 'complete';
-  /** 未取得账单占位行没有数据库记录 */
-  billId?: number | null;
-  cardId?: number;
-  bankName?: string;
-  /** 合并账单全部卡尾（归属卡在前），普通账单仅本卡 */
-  cardTails?: string[];
-  period?: string;
-  statementDate?: string;
-  dueDate: string;
-  amount: number | null;
-  minAmount?: number | null;
-  currency?: string;
-  paidStatus: 'partial' | 'unpaid' | string | null;
-  paidAmount?: number | null;
-  /** 本期年费（正数非退还合计），null=无（未取得账单占位行恒为 null） */
-  annualFeeAmount?: number | null;
-  /** true = 未取得账单占位行 */
-  missing?: boolean;
-  /** 逾期天数（还款日已过且未还；未逾期为 null） */
-  daysOverdue: number | null;
-  occurrenceId?: number;
-  businessType?: CustomReminderBusinessType;
-  name?: string;
-  note?: string | null;
-}
-
 export interface AnnualFeeNotice {
-  billCount: number;
-  acknowledgeThroughBillId: number;
-  items: Array<{
-    billId: number;
-    bankName: string;
-    cardTails: string[];
-    period: string;
-    currency: string;
-    annualFeeAmount: number;
-    hasDetails: boolean;
+  billId: number;
+  chargeKey: string;
+  bankName: string;
+  cardTail: string | null;
+  period: string;
+  currency: string;
+  amount: number;
+}
+
+export type DashboardPresetId = 'overview' | 'pay' | 'check' | 'minimal' | 'custom';
+export type DashboardTourTipKey = 'pc_custom' | 'mob_custom' | 'bills' | 'txs' | 'mob_more' | 'cards';
+
+export type DashboardModuleId =
+  | 'stats'
+  | 'cashflow'
+  | 'unpaid'
+  | 'trend'
+  | 'breakdown'
+  | 'transactions'
+  | 'statements'
+  | 'system';
+
+export type DashboardLayoutMode = 'masonry2' | 'masonry3' | 'asymmetric' | 'equal' | 'single';
+export type DashboardContainerWidth = 'fluid' | 'centered';
+export type DashboardDensity = 'compact' | 'standard' | 'relaxed';
+export type DashboardOverduePill = 'light' | 'dot' | 'solid';
+
+export interface DashboardBaseModule {
+  visible: boolean;
+  span: '1' | 'full';
+  slot: 'main' | 'side' | 'full';
+}
+
+export interface DashboardStatsModule extends DashboardBaseModule {
+  id: 'stats';
+  cardStyle: 'hero' | 'clean' | 'tiles';
+  digestLayout: 'grid' | 'inline';
+  mProgress: boolean;
+  mNextDue: boolean;
+  mNextStmt: boolean;
+  mWeek7: boolean;
+  mWeek14: boolean;
+  mMinPay: boolean;
+  mUnbilled: boolean;
+  mMonthPaid: boolean;
+  mYtd: boolean;
+  mAssets: boolean;
+}
+
+export interface DashboardTrendModule extends DashboardBaseModule {
+  id: 'trend';
+  chartStyle: 'line' | 'bar';
+  months: 3 | 6 | 12 | 11;
+  currency: string;
+  showSummaryStrip: boolean;
+  showAvgLine: boolean;
+  showMom: boolean;
+  showYoy: boolean;
+  showCount: boolean;
+  showPeakPin: boolean;
+}
+
+export interface DashboardUnpaidModule extends DashboardBaseModule {
+  id: 'unpaid';
+  rowStyle: 'standard' | 'compact' | 'grouped';
+  srcCard: boolean;
+  srcFixed: boolean;
+  srcDynamic: boolean;
+  srcReminder: boolean;
+  dueWindow: 'all' | '7' | '14' | '30';
+  sortBy: 'due' | 'amount';
+  limitMode: '5' | '7' | '12' | 'infinite';
+  showMinPay: boolean;
+  showProgress: boolean;
+  showPeriod: boolean;
+  showNote: boolean;
+  hideMissing: boolean;
+}
+
+export interface DashboardCashflowModule extends DashboardBaseModule {
+  id: 'cashflow';
+  viewStyle: 'weekly' | 'daily' | 'matrix';
+  horizon: 14 | 30;
+  showMinLine: boolean;
+  showPeakAlert: boolean;
+  showZeroCount: boolean;
+}
+
+export interface DashboardBreakdownModule extends DashboardBaseModule {
+  id: 'breakdown';
+  chartStyle: 'donut' | 'bars' | 'tiles';
+  dimension: 'bank' | 'card';
+  scope: 'unpaid' | 'cycle' | '3m' | '6m' | 'ytd';
+  topN: 5 | 8 | 99;
+  showPct: boolean;
+  showCount: boolean;
+  showAvgTx: boolean;
+}
+
+export interface DashboardTransactionsModule extends DashboardBaseModule {
+  id: 'transactions';
+  tabMode: 'unbilled' | 'recent' | 'top';
+  limit: 4 | 5 | 8;
+  showSummaryBar: boolean;
+  showOriginalCur: boolean;
+  showRefundTag: boolean;
+  onlyLarge: boolean;
+}
+
+export interface DashboardStatementsModule extends DashboardBaseModule {
+  id: 'statements';
+  viewStyle: 'list' | 'grid2' | 'timeline';
+  sortBy: 'stmt' | 'grace';
+  range: 'all' | '7' | '14';
+  limit: 4 | 6 | 10;
+  showDuePreview: boolean;
+  showGraceDays: boolean;
+  showUnbilledAmt: boolean;
+  showFeeBadge: boolean;
+}
+
+export interface DashboardSystemModule extends DashboardBaseModule {
+  id: 'system';
+  viewStyle: 'grid' | 'compact';
+  showCardStruct: boolean;
+  showMailHealth: boolean;
+  showPushStats: boolean;
+  showQuickActions: boolean;
+}
+
+export type DashboardModuleConfig =
+  | DashboardStatsModule
+  | DashboardTrendModule
+  | DashboardUnpaidModule
+  | DashboardCashflowModule
+  | DashboardBreakdownModule
+  | DashboardTransactionsModule
+  | DashboardStatementsModule
+  | DashboardSystemModule;
+
+export interface DashboardDeviceConfig {
+  activePreset: DashboardPresetId;
+  layoutMode: DashboardLayoutMode;
+  containerWidth: DashboardContainerWidth;
+  density: DashboardDensity;
+  equalCols: 2 | 3;
+  overduePill: DashboardOverduePill;
+  modules: DashboardModuleConfig[];
+}
+
+export interface DashboardConfigBundle {
+  desktop: DashboardDeviceConfig;
+  mobile: DashboardDeviceConfig;
+  seenTips: DashboardTourTipKey[];
+}
+
+export interface DashboardInsightTransaction {
+  id: number;
+  billId: number | null;
+  cardId: number | null;
+  bankName: string;
+  cardLast4: string | null;
+  date: string | null;
+  transactionDate: string | null;
+  period: string;
+  description: string;
+  amount: number;
+  currency: string;
+  originalAmount: number | null;
+  originalCurrency: string | null;
+  unbilled: boolean;
+  annualFee: boolean;
+}
+
+export interface DashboardStatementExtended {
+  key: string;
+  date: string;
+  dueDate: string;
+  graceDays: number;
+  bank: string;
+  cardIds: number[];
+  tails: string[];
+  unbilledAmount: number;
+  feeMonth: boolean;
+  received: boolean;
+  mailCount: number;
+}
+
+export interface PreAnnualFeeItem {
+  cardId: number;
+  bankName: string;
+  tail: string;
+  feeDate: string;
+  feeStatement: string;
+  feePeriod: string;
+  daysUntilFee: number;
+  handled: boolean;
+}
+
+export interface BreakdownEntry {
+  name: string;
+  amount: number;
+  count: number;
+}
+
+export type BreakdownScope = 'unpaid' | 'cycle' | '3m' | '6m' | 'ytd';
+export type BreakdownDimension = 'bank' | 'card';
+
+export interface DashboardInsights {
+  date: string;
+  cycleProgress: {
+    overdueBasis: OverdueBasis;
+    billedTotalCny: number;
+    paidTotalCny: number;
+    unpaidTotalCny: number;
+    paidPct: number;
+    minRemainCny: number;
+    knownMinCardCount: number;
+    unknownMinCardCount: number;
+    foreignUnmetMinCount?: number;
+    monthPaidCny: number;
+    ytdCny: number;
+    settledCount: number;
+    partialCount: number;
+    unpaidCount: number;
+    zeroBillCardCount: number;
+  };
+  overviewProgress?: {
+    billedTotalCny: number;
+    paidTotalCny: number;
+    paidPct: number;
+  };
+  allOpenReminders: Array<{
+    id: number;
+    name: string;
+    note: string | null;
+    date: string;
+    daysDiff: number;
   }>;
-  banks: Array<{
-    bankName: string;
-    billCount: number;
-    cardTails: string[];
-    totalsByCurrency: Array<{
-      currency: string;
-      amount: number;
-    }>;
-  }>;
+  trends: {
+    currencies: string[];
+    byCurrency: Record<
+      string,
+      Array<{
+        period: string;
+        cardAmt: number;
+        total: number;
+        hasData: boolean;
+        count: number;
+        yoyPct: number | null;
+      }>
+    >;
+  };
+  breakdowns: Record<BreakdownScope, Record<BreakdownDimension, BreakdownEntry[]>>;
+  transactions: {
+    unbilledNetCny: number;
+    unbilledCnyCount?: number;
+    unbilledSpendCount: number;
+    unbilledRefundCount: number;
+    unbilledTotalCount: number;
+    unbilledItems: DashboardInsightTransaction[];
+    recentItems: DashboardInsightTransaction[];
+    topItems: DashboardInsightTransaction[];
+  };
+  statementsExtended: DashboardStatementExtended[];
+  preAnnualFees: PreAnnualFeeItem[];
+  systemHealth: {
+    cards: {
+      total: number;
+      active: number;
+      frozen: number;
+      closed: number;
+      groups: number;
+      supplementary: number;
+      withSecret: number;
+    };
+    mail: {
+      totalAccounts: number;
+      enabledAccounts: number;
+      lastSyncAt: string | null;
+      monthBills: number;
+      monthDailyTx: number;
+      errorCount: number;
+    };
+    reminders: {
+      fixedCount: number;
+      dynamicCount: number;
+      generalCount: number;
+      channelsEnabled: number;
+      pushedToday: number;
+    };
+  };
+}
+
+export interface DashboardWork {
+  bills: BillRow[];
+  urgentKeys: string[];
+  overdueCount: number;
+  reminders: { id: number; name: string; note: string | null; date: string }[];
+  date: string;
+}
+export interface DashboardSchedule {
+  date: string;
+  statements: { date: string; bank: string; mailCount: number; cards: { id: number; tail: string; received: boolean }[] }[];
+  fees: { id: number; bank: string; tail: string; date: string; chargeDate: string }[];
 }
 
 export interface DashboardSummary {
@@ -428,7 +623,7 @@ export interface DashboardSummary {
       annualFeeTotal: number;
     }>;
   };
-  /** 游标之后仍未还款的年费账单聚合；null=无需显著提醒 */
+  /** 已读位置之后的下一笔实际扣费；普通出账和预计年费由 schedule 提供。 */
   annualFeeNotice: AnnualFeeNotice | null;
   upcoming14d: { dueCount: number; statementCount: number; feeCount: number; customCount: number };
   email: { total: number; enabled: number; lastSyncAt: string | null };
@@ -570,6 +765,19 @@ export interface HistorySyncState {
   finishedAt: string | null;
   error: string | null;
 }
+
+export type ResyncEmailScope = '1m' | '3m' | 'all';
+
+export type ResyncEmailResponse =
+  | ({
+      mode: 'sync';
+      scope: '1m' | '3m';
+    } & SyncSummary)
+  | {
+      mode: 'history';
+      scope: 'all';
+      history: HistorySyncState;
+    };
 
 export interface EmailAccount {
   id: number;

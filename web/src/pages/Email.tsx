@@ -21,10 +21,11 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { CloudDownloadOutlined, DownloadOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '../skins/icons';
+import { CloudDownloadOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '../skins/icons';
 import { Virtuoso } from 'react-virtuoso';
 import { api, ApiError } from '../api/client';
-import type { EmailAccount, HistorySyncState, MailLogRow, PagedMailLogs, SyncSummary } from '../api/types';
+import type { EmailAccount, HistorySyncState, MailLogRow, PagedMailLogs, ResyncEmailResponse, ResyncEmailScope, SyncSummary } from '../api/types';
+import BusinessFlow from '../components/BusinessFlow';
 import { Page } from '../components/Layout';
 import InfoFields from '../components/InfoFields';
 import SettingSwitch from '../components/SettingSwitch';
@@ -66,8 +67,11 @@ export default function Email() {
   const [mobileScrollParent, setMobileScrollParent] = useState<HTMLElement | null>(null);
   const [historyView, setHistoryView] = useState(false);
   const [pendingHistoryAccount, setPendingHistoryAccount] = useState<EmailAccount | null>(null);
+  const [resyncTarget, setResyncTarget] = useState<EmailAccount | null>(null);
+  const [resyncScope, setResyncScope] = useState<ResyncEmailScope>('3m');
+  const [firstBindPrompt, setFirstBindPrompt] = useState<EmailAccount | null>(null);
   const [mobileConfirm, setMobileConfirm] = useState<{
-    kind: 'history' | 'resync' | 'remove';
+    kind: 'remove';
     account: EmailAccount;
   } | null>(null);
   const accountBusyRef = useRef(false);
@@ -98,7 +102,7 @@ export default function Email() {
   }, [isMobile]);
 
   const loadAccounts = useCallback(async () => {
-    await historyGate.scan();
+    await historyGate.scan({ freshAfterInFlight: true });
   }, [historyGate.scan]);
 
   const logQueryKey = `${logFilter.accountId ?? ''}:${logFilter.status ?? ''}:${showUnmatched ? 1 : 0}`;
@@ -206,16 +210,27 @@ export default function Email() {
   }, [isMobile, loadLogsPage, logPage]);
 
   useEffect(() => {
-    const state = (location.state ?? {}) as { showHistoryProgress?: boolean };
-    if (!state.showHistoryProgress) return;
-    setHistoryView(true);
+    const state = (location.state ?? {}) as { showHistoryProgress?: boolean; emailTab?: 'accounts' | 'logs' };
+    if (!state.showHistoryProgress && !state.emailTab) return;
+    if (state.showHistoryProgress) {
+      setEditing(undefined);
+      setAccountDraft(null);
+      setResyncTarget(null);
+      setFirstBindPrompt(null);
+      setMobileConfirm(null);
+      setHistoryView(true);
+    }
+    if (state.emailTab === 'logs' || state.emailTab === 'accounts') {
+      setActiveTab(state.emailTab);
+    }
     const nextState = { ...state };
     delete nextState.showHistoryProgress;
+    delete nextState.emailTab;
     navigate(`${location.pathname}${location.search}${location.hash}`, {
       replace: true,
       state: nextState,
     });
-  }, [location.hash, location.pathname, location.search, location.state, navigate]);
+  }, [location.hash, location.pathname, location.search, location.state, navigate, setActiveTab]);
 
   useEffect(() => {
     if (historyGate.focusedTask && !historyGate.focusedTask.state.running) {
@@ -251,13 +266,28 @@ export default function Email() {
         const { authPassword, ...rest } = values;
         await api.put(`/api/email/accounts/${editing.id}`, authPassword ? values : rest);
         message.success('已保存');
+        setEditing(undefined);
+        setAccountDraft(null);
+        await refreshAccounts({ freshAfterInFlight: true }).catch(() => undefined);
       } else {
-        await api.post('/api/email/accounts', values);
-        message.success('已绑定，可点击「同步」拉取账单');
+        const created = await api.post<{ id: number }>('/api/email/accounts', values);
+        await refreshAccounts({ freshAfterInFlight: true }).catch(() => undefined);
+        message.success('邮箱已绑定');
+        setEditing(undefined);
+        setAccountDraft(null);
+        setFirstBindPrompt({
+          id: created.id,
+          email: values.email,
+          imapHost: values.imapHost,
+          imapPort: values.imapPort,
+          tls: values.tls,
+          authUser: values.authUser,
+          enabled: true,
+          lastUid: 0,
+          lastSyncAt: null,
+          syncDaysBack: 90,
+        });
       }
-      setEditing(undefined);
-      setAccountDraft(null);
-      await refreshAccounts({ freshAfterInFlight: true }).catch(() => undefined);
     } catch (err) {
       message.error(err instanceof ApiError ? err.message : stage === 'testing' ? '连接失败' : '保存失败');
     } finally {
@@ -286,14 +316,32 @@ export default function Email() {
     }
   };
 
-  const resync = async (id: number) => {
+  const resync = async (account: EmailAccount, scope: ResyncEmailScope) => {
+    const id = account.id;
     if (resyncBusyRef.current.has(id) || !guardRestricted()) return;
+    if (scope === 'all') {
+      setResyncTarget(null);
+      setPendingHistoryAccount(account);
+      setHistoryView(true);
+      try {
+        await historyGate.startHistory(account, { resyncAll: true });
+      } catch (err) {
+        setHistoryView(false);
+        message.error(err instanceof ApiError ? err.message : '启动全量重新同步失败');
+      } finally {
+        setPendingHistoryAccount(null);
+      }
+      return;
+    }
     resyncBusyRef.current.add(id);
     setResyncing(id);
     try {
-      const s = await api.post<SyncSummary>(`/api/email/accounts/${id}/resync`);
-      message.success('重新同步完成');
-      setSyncResult({ accountId: id, summary: s });
+      const s = await api.post<ResyncEmailResponse>(`/api/email/accounts/${id}/resync`, { scope });
+      setResyncTarget(null);
+      if (s.mode === 'sync') {
+        message.success('重新同步完成');
+        setSyncResult({ accountId: id, summary: s });
+      }
       await Promise.allSettled([
         refreshAccounts({ freshAfterInFlight: true }),
         refreshLogs({ freshAfterInFlight: true }),
@@ -313,6 +361,7 @@ export default function Email() {
     try {
       await historyGate.startHistory(account);
     } catch (err) {
+      setHistoryView(false);
       message.error(err instanceof ApiError ? err.message : '启动历史拉取失败');
     } finally {
       setPendingHistoryAccount(null);
@@ -382,6 +431,18 @@ export default function Email() {
     : historyGate.runningTasks[0] ?? historyGate.focusedTask ?? null;
   const historyState: HistorySyncState | null = progressTask?.state ?? null;
   const historyAccount = progressTask?.account ?? pendingHistoryAccount;
+  const hasDisplayableHistory =
+    historyAccount != null ||
+    historyState != null ||
+    historyGate.phase === 'starting' ||
+    historyGate.phase === 'unknown' ||
+    historyGate.progressUnavailable;
+
+  useEffect(() => {
+    if (historyView && !hasDisplayableHistory) {
+      setHistoryView(false);
+    }
+  }, [hasDisplayableHistory, historyView]);
 
   const closeHistoryProgress = () => {
     setHistoryView(false);
@@ -433,7 +494,15 @@ export default function Email() {
       </div>
       <Progress
         percent={historyState.total > 0 ? (historyState.processed / historyState.total) * 100 : 0}
-        status={historyState.running ? 'active' : historyState.error ? 'exception' : 'success'}
+        status={
+          historyState.running
+            ? 'active'
+            : historyState.error
+              ? 'exception'
+              : historyState.finishedAt || historyState.total > 0
+                ? 'success'
+                : 'normal'
+        }
         showInfo={false}
       />
       <InfoFields label="拉取结果" items={[
@@ -464,6 +533,174 @@ export default function Email() {
     <Empty description="当前没有活动的历史拉取任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />
   );
 
+  const openResyncDialog = (account: EmailAccount) => {
+    if (!guardRestricted()) return;
+    setResyncScope('3m');
+    setResyncTarget(account);
+  };
+
+  const pullHistoryFromEditor = (account: EmailAccount) => {
+    if (!guardRestricted()) return;
+    setAccountDraft(null);
+    setEditing(undefined);
+    void startHistory(account);
+  };
+
+  const resyncOptions: Array<{ value: ResyncEmailScope; title: string; desc: string }> = [
+    {
+      value: '1m',
+      title: '最近 1 个月',
+      desc: '重新读取并解析近 30 天内的账单与日度消费邮件',
+    },
+    {
+      value: '3m',
+      title: '最近 3 个月',
+      desc: '重新读取并解析近 90 天内的账单邮件（默认推荐）',
+    },
+    {
+      value: 'all',
+      title: '全部邮件',
+      desc: '后台全量扫描并重新解析收件箱内全部邮件',
+    },
+  ];
+
+  const resyncDialogNode = resyncTarget && (
+    <BusinessFlow
+      title={`重新同步 - ${resyncTarget.email}`}
+      width={620}
+      onClose={() => {
+        if (resyncing !== resyncTarget.id) setResyncTarget(null);
+      }}
+      footer={
+        isMobile ? (
+          <div className="mobile-flow-action-row">
+            <Button block disabled={resyncing === resyncTarget.id} onClick={() => setResyncTarget(null)}>
+              取消
+            </Button>
+            <Button
+              block
+              type="primary"
+              loading={resyncing === resyncTarget.id}
+              onClick={() => void resync(resyncTarget, resyncScope)}
+            >
+              开始重新同步
+            </Button>
+          </div>
+        ) : (
+          <Space>
+            <Button disabled={resyncing === resyncTarget.id} onClick={() => setResyncTarget(null)}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              loading={resyncing === resyncTarget.id}
+              onClick={() => void resync(resyncTarget, resyncScope)}
+            >
+              开始重新同步
+            </Button>
+          </Space>
+        )
+      }
+    >
+      <div className="email-resync-scope-grid" role="radiogroup" aria-label="重新同步时间范围">
+        {resyncOptions.map((opt, idx) => {
+          const selected = resyncScope === opt.value;
+          const isBusy = resyncing === resyncTarget.id;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              tabIndex={selected ? 0 : -1}
+              disabled={isBusy}
+              className={`email-resync-scope-card${selected ? ' is-selected' : ''}`}
+              onClick={() => {
+                if (!isBusy) setResyncScope(opt.value);
+              }}
+              onKeyDown={(e) => {
+                if (isBusy) return;
+                let nextIdx = -1;
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  nextIdx = (idx + 1) % resyncOptions.length;
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                  nextIdx = (idx - 1 + resyncOptions.length) % resyncOptions.length;
+                }
+                if (nextIdx >= 0) {
+                  e.preventDefault();
+                  const nextOpt = resyncOptions[nextIdx]!;
+                  setResyncScope(nextOpt.value);
+                  const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+                  radios?.[nextIdx]?.focus();
+                }
+              }}
+            >
+              <span className="email-resync-scope-title">
+                <span>{opt.title}</span>
+                {selected && <span style={{ color: 'var(--primary)' }}>✓</span>}
+              </span>
+              <span className="email-resync-scope-desc">{opt.desc}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="email-resync-note">
+        原地重新解析并更新已有同步记录与账单，不会删除历史同步日志。
+      </p>
+    </BusinessFlow>
+  );
+
+  const firstBindDialogNode = firstBindPrompt && (
+    <BusinessFlow
+      title="是否拉取历史账单邮件？"
+      width={520}
+      onClose={() => setFirstBindPrompt(null)}
+      footer={
+        isMobile ? (
+          <div className="mobile-flow-action-row">
+            <Button block onClick={() => setFirstBindPrompt(null)}>暂不拉取</Button>
+            <Button
+              block
+              type="primary"
+              disabled={historyGate.blocked}
+              onClick={() => {
+                if (!guardRestricted()) return;
+                const target = firstBindPrompt;
+                setFirstBindPrompt(null);
+                void startHistory(target);
+              }}
+            >
+              立即拉取全部历史
+            </Button>
+          </div>
+        ) : (
+          <Space>
+            <Button onClick={() => setFirstBindPrompt(null)}>暂不拉取</Button>
+            <Button
+              type="primary"
+              disabled={historyGate.blocked}
+              onClick={() => {
+                if (!guardRestricted()) return;
+                const target = firstBindPrompt;
+                setFirstBindPrompt(null);
+                void startHistory(target);
+              }}
+            >
+              立即拉取全部历史
+            </Button>
+          </Space>
+        )
+      }
+    >
+      <Typography.Paragraph style={{ marginBottom: 8 }}>
+        邮箱 <Typography.Text strong>{firstBindPrompt.email}</Typography.Text> 已成功绑定。
+      </Typography.Paragraph>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+        是否立即在后台扫描收件箱内的全部历史账单邮件并自动建卡入账？任务支持后台运行与实时进度查看；若选择暂不拉取，后续也可在「编辑」中随时补拉完整历史邮件。
+      </Typography.Paragraph>
+    </BusinessFlow>
+  );
+
   if (isMobile && editing !== undefined) {
     return (
       <AccountForm
@@ -472,6 +709,8 @@ export default function Email() {
         onCancel={closeEditor}
         confirmLoading={saving}
         disabled={historyGate.blocked}
+        accountEnabled={editing?.enabled ?? true}
+        onPullHistory={editing ? () => pullHistoryFromEditor(editing) : undefined}
         draft={accountDraft}
         onDraftChange={setAccountDraft}
       />
@@ -479,44 +718,19 @@ export default function Email() {
   }
 
   if (isMobile && mobileConfirm) {
-    const { account, kind } = mobileConfirm;
-    const config =
-      kind === 'history'
-        ? {
-            title: `拉取 ${account.email} 的全部历史邮件？`,
-            description: '任务可能耗时较长，启动后会持续显示进度，已处理邮件会自动跳过。',
-            confirmText: '开始历史拉取',
-            action: () => startHistory(account),
-            danger: false,
-          }
-        : kind === 'resync'
-          ? {
-              title: `重新同步 ${account.email}？`,
-              description: '将清除该邮箱的同步日志，并重新读取所选天数内的邮件。',
-              confirmText: '重新同步',
-              action: () => resync(account.id),
-              danger: true,
-            }
-          : {
-              title: `解绑 ${account.email}？`,
-              description:
-                '解绑会删除该邮箱账户与全部同步日志，不会删除卡片和账单；依赖该账户或日志的历史交易明细将无法再实时读取。此操作不可恢复。',
-              confirmText: '解绑邮箱',
-              action: () => remove(account.id),
-              danger: true,
-            };
+    const { account } = mobileConfirm;
     return (
       <MobileFlow title="确认操作" onBack={() => setMobileConfirm(null)}>
         <InlineConfirm
-          title={config.title}
-          description={config.description}
-          confirmText={config.confirmText}
-          danger={config.danger}
-          loading={kind === 'resync' ? resyncing === account.id : kind === 'remove' ? removing === account.id : false}
+          title={`解绑 ${account.email}？`}
+          description="解绑会删除该邮箱账户与全部同步日志，不会删除卡片和账单；依赖该账户或日志的历史交易明细将无法再实时读取。此操作不可恢复。"
+          confirmText="解绑邮箱"
+          danger
+          loading={removing === account.id}
           onCancel={() => setMobileConfirm(null)}
           onConfirm={() => {
             setMobileConfirm(null);
-            void config.action();
+            void remove(account.id);
           }}
         />
       </MobileFlow>
@@ -574,24 +788,18 @@ export default function Email() {
               <InfoFields plain className="email-account-facts" items={[{ label: '上次同步', value: account.lastSyncAt ? displayDate(account.lastSyncAt, { time: true }) : '从未' }]} />
               <div className="mobile-action-grid">
                 <Button
-                  disabled={historyGate.blocked || syncing === account.id || resyncing === account.id}
-                  onClick={() => setMobileConfirm({ kind: 'history', account })}
-                >
-                  拉取历史
-                </Button>
-                <Button
                   type="primary"
                   ghost
                   loading={syncing === account.id}
-                  disabled={historyGate.blocked || resyncing === account.id}
+                  disabled={!account.enabled || historyGate.blocked || syncing === account.id || resyncing === account.id}
                   onClick={() => void sync(account.id)}
                 >
                   同步
                 </Button>
                 <Button
-                  disabled={historyGate.blocked || syncing === account.id}
+                  disabled={!account.enabled || historyGate.blocked || syncing === account.id || resyncing === account.id}
                   loading={resyncing === account.id}
-                  onClick={() => setMobileConfirm({ kind: 'resync', account })}
+                  onClick={() => openResyncDialog(account)}
                 >
                   重新同步
                 </Button>
@@ -607,7 +815,7 @@ export default function Email() {
                   className="mobile-email-account-unbind"
                   danger
                   loading={removing === account.id}
-                  disabled={historyGate.blocked || removing === account.id}
+                  disabled={historyGate.blocked || removing === account.id || syncing === account.id || resyncing === account.id}
                   onClick={() => setMobileConfirm({ kind: 'remove', account })}
                 >
                   解绑
@@ -738,41 +946,45 @@ export default function Email() {
     );
 
     return (
-      <Page title="邮箱绑定">
-        <MobilePullToRefresh onRefresh={refreshPage}>
-          <div className="mobile-page-actions">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            disabled={historyGate.blocked}
-            onClick={() => {
-              openEditor(null);
-            }}
-          >
-            绑定邮箱
-          </Button>
-          </div>
-          {syncFeedback}
-          <Tabs
-            activeKey={activeTab}
-            onChange={(key) => {
-              if (key === 'logs' && activeTab !== 'logs' && logPage > 1) {
-                logScopeVersionRef.current += 1;
-                logGenerationRef.current += 1;
-                mobileLoadMoreRequestedRef.current = false;
-                setLogLoadFailure(null);
-                setLogs({ total: 0, page: 1, pageSize: 20, items: [] });
-                setLogPage(1);
-              }
-              setActiveTab(key);
-            }}
-            items={[
-              { key: 'accounts', label: '邮箱账户', children: accountList },
-              { key: 'logs', label: '同步日志', children: logList },
-            ]}
-          />
-        </MobilePullToRefresh>
-      </Page>
+      <>
+        <Page title="邮箱绑定">
+          <MobilePullToRefresh onRefresh={refreshPage}>
+            <div className="mobile-page-actions">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={historyGate.blocked}
+              onClick={() => {
+                openEditor(null);
+              }}
+            >
+              绑定邮箱
+            </Button>
+            </div>
+            {syncFeedback}
+            <Tabs
+              activeKey={activeTab}
+              onChange={(key) => {
+                if (key === 'logs' && activeTab !== 'logs' && logPage > 1) {
+                  logScopeVersionRef.current += 1;
+                  logGenerationRef.current += 1;
+                  mobileLoadMoreRequestedRef.current = false;
+                  setLogLoadFailure(null);
+                  setLogs({ total: 0, page: 1, pageSize: 20, items: [] });
+                  setLogPage(1);
+                }
+                setActiveTab(key);
+              }}
+              items={[
+                { key: 'accounts', label: '邮箱账户', children: accountList },
+                { key: 'logs', label: '同步日志', children: logList },
+              ]}
+            />
+          </MobilePullToRefresh>
+        </Page>
+        {resyncDialogNode}
+        {firstBindDialogNode}
+      </>
     );
   }
 
@@ -848,47 +1060,29 @@ export default function Email() {
                   {
                     title: '操作',
                     key: 'op',
-                    width: 310,
+                    width: 325,
                     render: (_, r) => (
-                      <Space wrap>
+                      <Space size={6} wrap>
                         <Button
                           size="small"
                           type="primary"
                           ghost
                           icon={<CloudDownloadOutlined />}
                           loading={syncing === r.id}
-                          disabled={historyGate.blocked || resyncing === r.id}
+                          disabled={!r.enabled || historyGate.blocked || syncing === r.id || resyncing === r.id}
                           onClick={() => void sync(r.id)}
                         >
                           同步
                         </Button>
-                        <Popconfirm
-                          title="拉取全部历史邮件？"
-                          description="不限时间拉取邮箱内全部历史账单邮件（已处理的自动跳过），用于初始化后补全历史账单。"
-                          onConfirm={() => void startHistory(r)}
+                        <Button
+                          size="small"
+                          icon={<HistoryOutlined />}
+                          loading={resyncing === r.id}
+                          disabled={!r.enabled || historyGate.blocked || syncing === r.id || resyncing === r.id}
+                          onClick={() => openResyncDialog(r)}
                         >
-                          <Button
-                            size="small"
-                            icon={<DownloadOutlined />}
-                            disabled={historyGate.blocked || syncing === r.id || resyncing === r.id}
-                          >
-                            拉取历史
-                          </Button>
-                        </Popconfirm>
-                        <Popconfirm
-                          title="重新同步该邮箱？"
-                          description="将清除该邮箱的同步日志，并重新读取所选天数内的邮件。"
-                          onConfirm={() => void resync(r.id)}
-                        >
-                          <Button
-                            size="small"
-                            icon={<HistoryOutlined />}
-                            loading={resyncing === r.id}
-                            disabled={historyGate.blocked || syncing === r.id}
-                          >
-                            重新同步
-                          </Button>
-                        </Popconfirm>
+                          重新同步
+                        </Button>
                         <Button
                           size="small"
                           disabled={historyGate.blocked}
@@ -907,7 +1101,7 @@ export default function Email() {
                             size="small"
                             danger
                             loading={removing === r.id}
-                            disabled={historyGate.blocked || removing === r.id}
+                            disabled={historyGate.blocked || removing === r.id || syncing === r.id || resyncing === r.id}
                           >
                             解绑
                           </Button>
@@ -1009,15 +1203,25 @@ export default function Email() {
           onCancel={closeEditor}
           confirmLoading={saving}
           disabled={historyGate.blocked}
+          accountEnabled={editing?.enabled ?? true}
+          onPullHistory={editing ? () => pullHistoryFromEditor(editing) : undefined}
           draft={accountDraft}
           onDraftChange={setAccountDraft}
         />
       )}
 
-      {historyView && historyAccount && (
+      {resyncDialogNode}
+      {firstBindDialogNode}
+
+      {historyView && (historyAccount != null || historyGate.phase === 'unknown' || historyGate.progressUnavailable) && (
         <Modal
-          title={`历史拉取 - ${historyAccount.email}`}
-          open={historyState != null || historyGate.phase === 'starting'}
+          title={historyAccount ? `历史拉取 - ${historyAccount.email}` : '历史拉取进度'}
+          open={
+            historyState != null ||
+            historyGate.phase === 'starting' ||
+            historyGate.phase === 'unknown' ||
+            historyGate.progressUnavailable
+          }
           onCancel={closeHistoryProgress}
           footer={<Button onClick={closeHistoryProgress}>返回邮箱绑定</Button>}
           closable

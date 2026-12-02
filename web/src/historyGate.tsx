@@ -9,7 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 import { api } from './api/client';
-import type { EmailAccount, HistorySyncState } from './api/types';
+import type { EmailAccount, HistorySyncState, ResyncEmailResponse } from './api/types';
+import { notifyDataChanged } from './lib/dataChanged';
 
 export type HistoryGatePhase = 'idle' | 'starting' | 'running' | 'unknown';
 
@@ -26,8 +27,8 @@ interface HistoryGateValue {
   runningTasks: HistoryTaskFact[];
   focusedTask: HistoryTaskFact | null;
   progressUnavailable: boolean;
-  scan: () => Promise<HistoryTaskFact[]>;
-  startHistory: (account: EmailAccount) => Promise<HistorySyncState>;
+  scan: (options?: { freshAfterInFlight?: boolean }) => Promise<HistoryTaskFact[]>;
+  startHistory: (account: EmailAccount, options?: { resyncAll?: boolean }) => Promise<HistorySyncState>;
   mayRunRestrictedAction: () => boolean;
   dismissFocusedTask: () => void;
 }
@@ -52,6 +53,7 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
   const scanInFlight = useRef<Promise<HistoryTaskFact[]> | null>(null);
   const scanGeneration = useRef(0);
   const observedRunning = useRef(false);
+  const pendingCompletionNotify = useRef(false);
   const focusedAccountId = useRef<number | null>(null);
 
   const setPhase = useCallback((next: HistoryGatePhase) => {
@@ -59,8 +61,12 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
     setPhaseState(next);
   }, []);
 
-  const scan = useCallback(() => {
-    if (scanInFlight.current) return scanInFlight.current;
+  const scan = useCallback((options?: { freshAfterInFlight?: boolean }): Promise<HistoryTaskFact[]> => {
+    if (scanInFlight.current) {
+      if (!options?.freshAfterInFlight) return scanInFlight.current;
+      const previous = scanInFlight.current;
+      return previous.catch(() => undefined).then(() => scan());
+    }
     const generation = scanGeneration.current;
 
     const pending = (async () => {
@@ -79,6 +85,7 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
 
         if (active.length > 0) {
           observedRunning.current = true;
+          pendingCompletionNotify.current = true;
           setProgressUnavailable(false);
           setPhase('running');
         } else {
@@ -86,13 +93,24 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
             setProgressUnavailable(true);
           }
           // 启动请求尚未给出结论时，空扫描可能只是抢在服务端建任务之前返回，不能提前解锁。
-          if (phaseRef.current !== 'starting') setPhase('idle');
+          if (phaseRef.current !== 'starting') {
+            setPhase('idle');
+            if (pendingCompletionNotify.current) {
+              pendingCompletionNotify.current = false;
+              notifyDataChanged();
+            }
+          }
         }
 
         const focusId = focusedAccountId.current;
         if (focusId != null) {
           const nextFocus = states.find((item) => item.account.id === focusId) ?? null;
-          if (nextFocus) setFocusedTask(nextFocus);
+          if (nextFocus && !isBlankHistoryState(nextFocus.state)) {
+            setFocusedTask(nextFocus);
+          } else if (!nextFocus) {
+            focusedAccountId.current = null;
+            setFocusedTask(null);
+          }
         }
         return active;
       } catch (error) {
@@ -120,7 +138,7 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
   }, [phase, scan]);
 
   const startHistory = useCallback(
-    async (account: EmailAccount) => {
+    async (account: EmailAccount, options?: { resyncAll?: boolean }) => {
       if (phaseRef.current !== 'idle') throw new Error('历史拉取进行中');
       // 使启动前已经在途的扫描失效，并允许后续恢复扫描使用新一代请求。
       scanGeneration.current += 1;
@@ -130,8 +148,16 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
       setProgressUnavailable(false);
       setPhase('starting');
       try {
-        const state = await api.post<HistorySyncState>(`/api/email/accounts/${account.id}/history-sync`);
+        let state: HistorySyncState;
+        if (options?.resyncAll) {
+          const res = await api.post<ResyncEmailResponse>(`/api/email/accounts/${account.id}/resync`, { scope: 'all' });
+          if (res.mode !== 'history') throw new Error('全量重新同步返回格式异常');
+          state = res.history;
+        } else {
+          state = await api.post<HistorySyncState>(`/api/email/accounts/${account.id}/history-sync`);
+        }
         observedRunning.current = true;
+        pendingCompletionNotify.current = true;
         const task = { account, state };
         setFocusedTask(task);
         setRunningTasks(state.running ? [task] : []);
@@ -142,6 +168,8 @@ export function HistoryGateProvider({ children }: { children: ReactNode }) {
         }
         return state;
       } catch (error) {
+        focusedAccountId.current = null;
+        setFocusedTask(null);
         setPhase('unknown');
         await scan().catch(() => undefined);
         throw error;

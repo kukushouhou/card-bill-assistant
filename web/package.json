@@ -1,13 +1,13 @@
 {
   "name": "due-reminder-web",
-  "version": "0.8.5",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/check-hooks.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "node scripts/check-hooks.mjs && vitest run",
     "screenshots:skins": "node scripts/capture-skin-previews.mjs",
     "screenshots:readme": "npm run build && npm run screenshots:skins && npm run build && node scripts/capture-readme.mjs"
   },
@@ -16,11 +16,11 @@
     "@ant-design/plots": "^2.6.8",
     "@noble/hashes": "2.4.0",
     "antd": "^6.1.0",
-    "antd-mobile": "5.42",
+    "antd-mobile": "^5.43.0",
     "dayjs": "^1.11.19",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router": "^7.9.4",
+    "react-router": "^8.5.2",
     "react-virtuoso": "^4.18.12"
   },
   "devDependencies": {
@@ -30,9 +30,9 @@
     "@types/node": "^24.6.0",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.1",
-    "@vitejs/plugin-react": "^5.1.0",
-    "jsdom": "^26.1.0",
-    "typescript": "^5.9.2",
+    "@vitejs/plugin-react": "^6.3.0",
+    "jsdom": "^29.1.1",
+    "typescript": "^7.0.2",
     "vite": "^8.0.0",
     "vitest": "^5.0.5"
   }

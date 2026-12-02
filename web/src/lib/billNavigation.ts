@@ -54,8 +54,12 @@ export function useSourceReturn() {
   const navigate = useNavigate();
   const location = useLocation();
   return () => {
-    const source = location.state?.billSource;
-    if (source && typeof source.path === 'string' && /^\/(bills|cards|)(\?|$)/.test(source.path)) {
+    const source = location.state?.billSource as { path?: string; state?: unknown; popHistory?: boolean } | undefined;
+    if (source && typeof source.path === 'string' && /^\/(bills|cards|email|parsers|settings|)(\?|$)/.test(source.path)) {
+      if (source.popHistory && typeof window !== 'undefined' && (window.history.state?.idx ?? 0) > 0) {
+        navigate(-1);
+        return;
+      }
       navigate(source.path, { replace: true, state: source.state });
     } else navigate('/bills');
   };

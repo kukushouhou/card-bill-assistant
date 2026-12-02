@@ -1,6 +1,6 @@
 import type { CurrentCycleTransactionParser, ParsedCurrentCycleTransaction } from '../types';
 import { mailText, normalizeCurrency, parseAmount } from '../_util';
-import { fromYmd } from '../../lib/dates';
+import { fromYmd, isValidYmd } from '../../lib/dates';
 
 /**
  * 招商银行“每日信用管家”解析器。
@@ -36,18 +36,22 @@ export const cmbdaily2026Parser: CurrentCycleTransactionParser = {
 
       const timeMatch = lines[index]!.match(/^(\d{2}):(\d{2}):(\d{2})$/);
       if (!timeMatch) continue;
+      const hour = Number(timeMatch[1]);
+      const minute = Number(timeMatch[2]);
+      const second = Number(timeMatch[3]);
+      if (hour > 23 || minute > 59 || second > 59) continue;
       const amountMatch = lines[index + 1]?.match(/^(CNY|USD|RMB|人民币)\s*(-?[\d,]+(?:\.\d{1,2})?)$/i);
       const detailLine = lines[index + 2];
       if (!amountMatch || !detailLine) continue;
 
       const amount = parseAmount(amountMatch[2]!);
+      if (amount == null || !isValidYmd(businessDate)) continue;
       const midnight = fromYmd(businessDate);
-      if (amount == null || !midnight) continue;
       const transactionAt = new Date(
         midnight.getTime()
-          + Number(timeMatch[1]) * 3_600_000
-          + Number(timeMatch[2]) * 60_000
-          + Number(timeMatch[3]) * 1_000,
+          + hour * 3_600_000
+          + minute * 60_000
+          + second * 1_000,
       );
       const detailMatch = detailLine.match(/^(?:尾号(\d{4})\s+)?(\S+)\s+(.+)$/);
       if (!detailMatch) continue;

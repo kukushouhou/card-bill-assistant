@@ -23,7 +23,6 @@ vi.mock('../src/modules/reminders/reminder.engine', () => ({
   collectUpcoming: () => [],
 }));
 vi.mock('../src/modules/reminders/custom-occurrences', () => ({
-  materializeCustomReminderOccurrences: vi.fn(async () => undefined),
   occurrenceToView: (row: unknown) => row,
 }));
 vi.mock('../src/lib/dates', async (importOriginal) => {

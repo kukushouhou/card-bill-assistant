@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { addDays, today } from '../lib/dates';
-import { asyncHandler } from '../lib/errors';
+import { addDays, isValidYm, today } from '../lib/dates';
+import { asyncHandler, MAX_INT32, MAX_PAGE } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { loadLedgerData } from '../modules/bills/ledger-data';
 import { occurrenceToView } from '../modules/reminders/custom-occurrences';
@@ -14,16 +14,19 @@ import {
 const router = Router();
 router.use(requireAuth);
 
+const queryPositiveInt = z.union([z.string().regex(/^\d+$/).transform(Number), z.number()])
+  .pipe(z.number().int().positive().max(MAX_INT32));
+
 const querySchema = z.object({
   view: z.enum(['open', 'today', 'upcoming', 'history']).default('open'),
-  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  period: z.string().refine(isValidYm, '非法账单期次').optional(),
   bank: z.string().trim().max(64).optional(),
-  cardId: z.coerce.number().int().positive().optional(),
+  cardId: queryPositiveInt.optional(),
   cardIds: z.string().regex(/^\d+(,\d+)*$/).transform((value) => [...new Set(value.split(',').map(Number))])
-    .pipe(z.array(z.number().int().positive()).min(1).max(50)).optional(),
+    .pipe(z.array(z.number().int().positive().max(MAX_INT32)).min(1).max(50)).optional(),
   kind: z.enum(['credit_bill', 'fixed_bill', 'dynamic_bill', 'general', 'statement', 'fee', 'repayment']).optional(),
   q: z.string().trim().max(100).optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 }).refine((input) => !(input.cardId && input.cardIds), '卡片筛选条件不能同时使用');
 

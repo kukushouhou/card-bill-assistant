@@ -1,14 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { ApiError, asyncHandler } from '../lib/errors';
+import { ApiError, asyncHandler, MAX_INT32, MAX_PAGE, parsePositiveInt } from '../lib/errors';
 import { requireAuth } from './middleware';
 import { buildLedger, buildTrend, type LedgerBillInput, type LedgerCard } from '../modules/bills/ledger';
+import { normalizeLedgerRowDisplay } from '../modules/bills/ledger-data';
 import { readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { computeCycle, type CardLike } from '../modules/reminders/reminder.engine';
-import { today } from '../lib/dates';
-import { customBillTrendRows, customBillView, sortCombinedBillRows } from '../modules/bills/custom-bills';
+import { isValidYm, today } from '../lib/dates';
+import { customBillView, sortCombinedBillRows } from '../modules/bills/custom-bills';
 import { normalizeCurrency } from '../parsers/_util';
+import { reconcileUnfinishedPlaceholderCards } from '../lib/card-placeholders';
+import { recomputePrimary } from '../lib/card-groups';
 
 const router = Router();
 router.use(requireAuth);
@@ -44,8 +47,12 @@ async function loadScopeCards(cardId?: number, bank?: string, cardIds?: number[]
 
 function parseCardIdsQuery(value: unknown): number[] | undefined {
   if (value == null || value === '') return undefined;
-  const values = String(value).split(',').map((part) => Number(part));
-  if (values.length === 0 || values.length > 50 || values.some((id) => !Number.isInteger(id) || id < 1)) {
+  const parts = String(value).split(',');
+  if (parts.length === 0 || parts.length > 50 || parts.some((p) => !/^\d+$/.test(p.trim()))) {
+    throw new ApiError(400, '非法套卡 ID');
+  }
+  const values = parts.map((part) => Number(part));
+  if (values.some((id) => !Number.isInteger(id) || id < 1 || id > MAX_INT32)) {
     throw new ApiError(400, '非法套卡 ID');
   }
   return [...new Set(values)];
@@ -83,13 +90,17 @@ async function loadScopeBills(cardIds: number[]): Promise<LedgerBillInput[]> {
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const cardId = req.query.cardId ? Number(req.query.cardId) : undefined;
+    const cardId =
+      req.query.cardId !== undefined && req.query.cardId !== ''
+        ? parsePositiveInt(req.query.cardId, '卡片 ID')
+        : undefined;
     const cardIds = parseCardIdsQuery(req.query.cardIds);
     const bank = req.query.bank ? String(req.query.bank) : undefined;
-    if (cardId != null && !Number.isInteger(cardId)) throw new ApiError(400, '非法卡片 ID');
     if (cardIds && (cardId != null || bank)) throw new ApiError(400, '卡片筛选条件不能同时使用');
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
+    const rawPage = Number(req.query.page);
+    const rawPageSize = Number(req.query.pageSize);
+    const page = Math.min(MAX_PAGE, Math.max(1, Number.isFinite(rawPage) ? Math.trunc(rawPage) : 1));
+    const pageSize = Math.min(100, Math.max(1, Number.isFinite(rawPageSize) ? Math.trunc(rawPageSize) : 20));
     const includeCustom = cardId == null && !cardIds && !bank;
     const now = today();
 
@@ -119,16 +130,20 @@ router.get(
       businessPrimaryId: c.businessPrimaryId,
     }));
 
+    const cardById = new Map(allCards.map((c) => [c.id, c]));
+    const billById = new Map(bills.map((b) => [b.id, b]));
     const overdueBasis = await readOverdueBasis(prisma);
-    const cardRows = buildLedger(scopeCards, allLedgerCards, bills, undefined, overdueBasis).map((row) => ({
-      ...row,
-      recordType: 'card' as const,
-      customOccurrenceId: null,
-      customReminderId: null,
-      customBusinessType: null,
-      customName: null,
-      note: null,
-    }));
+    const cardRows = buildLedger(scopeCards, allLedgerCards, bills, now, overdueBasis)
+      .map((row) => normalizeLedgerRowDisplay(row, cardById, billById))
+      .map((row) => ({
+        ...row,
+        recordType: 'card' as const,
+        customOccurrenceId: null,
+        customReminderId: null,
+        customBusinessType: null,
+        customName: null,
+        note: null,
+      }));
     const rows = sortCombinedBillRows([
       ...cardRows,
       ...customRows.map((row) => customBillView(row, now)),
@@ -150,44 +165,31 @@ router.get(
   }),
 );
 
-// 金额走势：未选卡=全部账单、选银行=该银行、选卡片=该卡片各期（合并账单只计一次）
+// 金额走势：仅统计信用卡账单（未选卡=全部信用卡账单、选银行=该银行、选卡片=该卡片各期；合并账单只计一次）
 router.get(
   '/trend',
   asyncHandler(async (req, res) => {
-    const cardId = req.query.cardId ? Number(req.query.cardId) : undefined;
+    const cardId =
+      req.query.cardId !== undefined && req.query.cardId !== ''
+        ? parsePositiveInt(req.query.cardId, '卡片 ID')
+        : undefined;
+    const cardIds = parseCardIdsQuery(req.query.cardIds);
     const bank = req.query.bank ? String(req.query.bank) : undefined;
-    const months = Math.min(60, Math.max(1, Number(req.query.months) || 12));
+    if (cardIds && (cardId != null || bank)) throw new ApiError(400, '卡片筛选条件不能同时使用');
+    const rawMonths = Number(req.query.months);
+    const months = Math.min(60, Math.max(1, Number.isFinite(rawMonths) ? Math.trunc(rawMonths) : 12));
     const requestedCurrency = req.query.currency ? normalizeCurrency(String(req.query.currency)) : undefined;
-    if (cardId != null && !Number.isInteger(cardId)) throw new ApiError(400, '非法卡片 ID');
 
-    const scopeCards = await loadScopeCards(cardId, bank);
+    const scopeCards = await loadScopeCards(cardId, bank, cardIds);
     const bills = await loadScopeBills(scopeCards.map((c) => c.id));
     const currencies = Array.from(new Set([
       ...bills.map((bill) => bill.currency),
-      ...(cardId == null && !bank ? ['CNY'] : []),
+      ...(cardId == null && !cardIds && !bank ? ['CNY'] : []),
     ])).sort((a, b) => (a === 'CNY' ? -1 : b === 'CNY' ? 1 : a.localeCompare(b)));
     const currency = requestedCurrency && currencies.includes(requestedCurrency)
       ? requestedCurrency
       : currencies[0] ?? 'CNY';
     const items = buildTrend(bills, months, today(), currency);
-    if (cardId == null && !bank && currency === 'CNY') {
-      const customRows = await prisma.customReminderOccurrence.findMany({
-        where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false, availableDate: { lte: today() } },
-      });
-      const customByPeriod = new Map<string, { total: number; count: number }>();
-      for (const row of customBillTrendRows(customRows)) {
-        const entry = customByPeriod.get(row.period) ?? { total: 0, count: 0 };
-        if (row.amount != null) entry.total += row.amount;
-        entry.count++;
-        customByPeriod.set(row.period, entry);
-      }
-      for (const item of items) {
-        const custom = customByPeriod.get(item.period);
-        if (!custom) continue;
-        item.total = Math.round(((item.total ?? 0) + custom.total) * 100) / 100;
-        item.count += custom.count;
-      }
-    }
     res.json({ months, currency, currencies, items });
   }),
 );
@@ -198,8 +200,8 @@ router.post(
   asyncHandler(async (req, res) => {
     const input = z
       .object({
-        cardId: z.number().int().positive(),
-        period: z.string().regex(/^\d{4}-\d{2}$/, '期次格式应为 YYYY-MM'),
+        cardId: z.number().int().positive().max(MAX_INT32),
+        period: z.string().regex(/^\d{4}-\d{2}$/, '期次格式应为 YYYY-MM').refine(isValidYm, '非法账单期次'),
         mode: z.enum(['none', 'full', 'partial']),
         amount: z.number().min(0, '金额不能为负').max(99_999_999).optional(),
         paidAmount: z.number().min(0, '已还金额不能为负').max(99_999_999).optional(),
@@ -281,8 +283,7 @@ router.post(
 router.get(
   '/:id/details',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id < 1) throw new ApiError(400, '非法账单 ID');
+    const id = parsePositiveInt(req.params.id, '账单 ID');
     const bill = await prisma.bill.findUnique({
       where: { id },
       include: { transactions: { orderBy: { sequence: 'asc' } } },
@@ -312,7 +313,7 @@ router.get(
 router.put(
   '/:id/paid',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '账单 ID');
     const bill = await prisma.bill.findUnique({ where: { id } });
     if (!bill) throw new ApiError(404, '账单不存在');
     const input = z
@@ -324,6 +325,7 @@ router.put(
 
     const amount = bill.amount != null ? Number(bill.amount) : null;
     const now = new Date();
+    let settled = false;
 
     if (input.action === 'unpaid') {
       await prisma.bill.update({
@@ -336,6 +338,7 @@ router.put(
         where: { id },
         data: { paidStatus: 'paid', paidAt: now, paidAmount: amount },
       });
+      settled = true;
     } else {
       if (input.paidAmount == null) throw new ApiError(400, '部分已还需填写已还金额');
       if (!Number.isFinite(input.paidAmount) || input.paidAmount < 0) throw new ApiError(400, '已还金额须为非负数');
@@ -351,6 +354,16 @@ router.put(
         });
       }
     }
+    if (settled && typeof prisma.card?.updateMany === 'function') {
+      const ownerCard = await prisma.card.findUnique({
+        where: { id: bill.cardId },
+        select: { bankName: true, cardLast4: true, displayLast4: true },
+      });
+      if (ownerCard && (ownerCard.cardLast4 === '----' || ownerCard.cardLast4 === '0000') && ownerCard.displayLast4 === '----') {
+        const reconciled = await reconcileUnfinishedPlaceholderCards(prisma, { bankNames: [ownerCard.bankName] });
+        if (reconciled.hiddenCardIds.length > 0) await recomputePrimary();
+      }
+    }
     res.json({ ok: true });
   }),
 );
@@ -359,13 +372,23 @@ router.put(
 router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parsePositiveInt(req.params.id, '账单 ID');
     const bill = await prisma.bill.findUnique({ where: { id } });
     if (!bill) throw new ApiError(404, '账单不存在');
+    const ownerCard = typeof prisma.card?.updateMany === 'function'
+      ? await prisma.card.findUnique({
+          where: { id: bill.cardId },
+          select: { bankName: true, cardLast4: true, displayLast4: true },
+        })
+      : null;
     await prisma.$transaction(async (tx) => {
       await tx.bill.delete({ where: { id } });
       await cleanupOrphanSharedTransactions(tx);
     });
+    if (ownerCard && (ownerCard.cardLast4 === '----' || ownerCard.cardLast4 === '0000') && ownerCard.displayLast4 === '----') {
+      const reconciled = await reconcileUnfinishedPlaceholderCards(prisma, { bankNames: [ownerCard.bankName] });
+      if (reconciled.hiddenCardIds.length > 0) await recomputePrimary();
+    }
     res.json({ ok: true });
   }),
 );
@@ -374,16 +397,21 @@ router.delete(
 router.get(
   '/summary',
   asyncHandler(async (req, res) => {
-    const cardId = req.query.cardId ? Number(req.query.cardId) : undefined;
+    const cardId =
+      req.query.cardId !== undefined && req.query.cardId !== ''
+        ? parsePositiveInt(req.query.cardId, '卡片 ID')
+        : undefined;
+    const cardIds = parseCardIdsQuery(req.query.cardIds);
     const bank = req.query.bank ? String(req.query.bank) : undefined;
-    if (cardId != null && !Number.isInteger(cardId)) throw new ApiError(400, '非法卡片 ID');
+    if (cardIds && (cardId != null || bank)) throw new ApiError(400, '卡片筛选条件不能同时使用');
 
-    const scopeCards = await loadScopeCards(cardId, bank);
+    const now = today();
+    const scopeCards = await loadScopeCards(cardId, bank, cardIds);
     const bills = await loadScopeBills(scopeCards.map((c) => c.id));
     const real = bills.filter((b) => b.amount != null);
-    const customRows = cardId == null && !bank
+    const customRows = cardId == null && !cardIds && !bank
       ? await prisma.customReminderOccurrence.findMany({
-          where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false, availableDate: { lte: today() } },
+          where: { businessType: { in: ['fixed_bill', 'dynamic_bill'] }, suspended: false, availableDate: { lte: now } },
         })
       : [];
     const byCurrency = new Map<string, { totalAmount: number; unpaidCount: number; unpaidTotal: number }>();

@@ -2,7 +2,16 @@
  * 各银行解析器共享的工具函数
  */
 import type { MailContext, ParsedBill, ParsedTransaction } from './types';
-import { dayOfMonthClamped, fromYmd, periodOf, shanghaiMidnight } from '../lib/dates';
+import {
+  MAX_CALENDAR_YEAR,
+  MIN_CALENDAR_YEAR,
+  dayOfMonthClamped,
+  fromYmd,
+  isValidYm,
+  isValidYmd,
+  periodOf,
+  shanghaiMidnight,
+} from '../lib/dates';
 
 /** 解析不到卡号时的档案占位（避免与真实卡号 0000 冲突） */
 export const UNKNOWN_CARD_TAIL = '----';
@@ -121,8 +130,7 @@ export function parseDate(raw: string): Date | null {
 
 function safeYmd(y: string, mo: string, d: string): Date | null {
   const ymdStr = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
-  const date = fromYmd(ymdStr);
-  return Number.isNaN(date.getTime()) ? null : date;
+  return isValidYmd(ymdStr) ? fromYmd(ymdStr) : null;
 }
 
 /** 账单周期（如 '2026/07/11-2026/08/10' 或 '2026/06/28-2026/07/27'）→ 期末日期（出账日） */
@@ -133,9 +141,11 @@ export function cycleEnd(raw: string): Date | null {
 
 /** '15' / '15日' / '每月15日' 等规则文本中的"日" + 账单年月 → 具体出账日 */
 export function monthlyRuleDate(dayRaw: string, year: number, month: number): Date | null {
-  const m = dayRaw.match(/(\d{1,2})/);
-  if (!m) return null;
-  return dayOfMonthClamped(year, month, Number(m[1]));
+  if (!Number.isInteger(year) || year < MIN_CALENDAR_YEAR || year > MAX_CALENDAR_YEAR) return null;
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
+  const dayNum = Number(dayRaw.match(/(\d{1,2})/)?.[1]);
+  if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) return null;
+  return dayOfMonthClamped(year, month, dayNum);
 }
 
 /** 从"尊敬的 XXX 先生/女士"提取持卡人姓名（通用称呼如"客户您好"不算姓名） */
@@ -160,6 +170,9 @@ export function buildBill(params: {
 }): ParsedBill | null {
   if (Number.isNaN(params.statementDate.getTime()) || Number.isNaN(params.dueDate.getTime())) return null;
   if (shanghaiMidnight(params.dueDate) < shanghaiMidnight(params.statementDate)) return null;
+  const period = periodOf(params.statementDate);
+  const duePeriod = periodOf(params.dueDate);
+  if (!isValidYm(period) || !isValidYm(duePeriod)) return null;
   const bill: ParsedBill = {
     bankName: params.bankName,
     cardLast4: params.cardLast4,
@@ -169,7 +182,7 @@ export function buildBill(params: {
     currency: normalizeCurrency(params.currency),
     statementDate: params.statementDate,
     dueDate: params.dueDate,
-    period: periodOf(params.statementDate),
+    period,
   };
   if (params.cardNoFull) bill.cardNoFull = params.cardNoFull;
   return bill;
