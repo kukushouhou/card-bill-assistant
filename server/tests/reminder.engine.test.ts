@@ -318,16 +318,37 @@ describe('annualFeeSchedule / card_fee 年费提醒', () => {
     expect(schedule!.feePeriod).toBe('2027-09');
   });
 
-  it('前一期账单还款日当天触发 card_fee 事件', () => {
-    // 年费日 8-20 → 计入 2026-09 期；前一期 2026-08 还款日 8-23
-    const feeCard = makeCard({ statementDay: 5, dueOffsetDays: 18, annualFeeDate: fromYmd('2024-08-20') });
-    const events = collectCardEvents(feeCard, [], fromYmd('2026-08-23'));
+  it('年费日前的前一期账单还款日当天触发 card_fee 事件', () => {
+    // 年费日 8-02 → 计入 2026-08 期；前一期 2026-07 还款日 7-23
+    const feeCard = makeCard({ statementDay: 5, dueOffsetDays: 18, annualFeeDate: fromYmd('2024-08-02') });
+    const events = collectCardEvents(feeCard, [], fromYmd('2026-07-23'));
     const feeEvent = events.find((e) => e.type === 'card_fee');
     expect(feeEvent).toBeDefined();
     expect(feeEvent!.body).toContain('年费');
-    expect(feeEvent!.body).toContain('2026-08-20');
-    expect(feeEvent!.body).toContain('2026-09');
-    expect(feeEvent!.period).toBe('2026-09');
+    expect(feeEvent!.body).toContain('2026-08-02');
+    expect(feeEvent!.period).toBe('2026-08');
+  });
+
+  it('年费日之后才到前一期还款日时不再触发年费推送', () => {
+    const feeCard = makeCard({ statementDay: 5, dueOffsetDays: 18, annualFeeDate: fromYmd('2024-08-20') });
+    expect(collectCardEvents(feeCard, [], fromYmd('2026-08-23')).filter((e) => e.type === 'card_fee')).toHaveLength(0);
+  });
+
+  it.each([
+    ['2026-08-01', 1],
+    ['2026-08-02', 0],
+    ['2026-08-03', 0],
+  ])('预提醒只保留到年费日前一天：%s', (date, count) => {
+    const feeCard = makeCard({ statementDay: 5, dueOffsetDays: 18, annualFeeDate: fromYmd('2024-08-02') });
+    const now = fromYmd(date);
+    expect(annualFeeSchedule(feeCard, [], now)!.feeDate).toEqual(fromYmd(count ? '2026-08-02' : '2027-08-02'));
+    expect(collectUpcoming([feeCard], new Map(), [], now, 14).filter((i) => i.type === 'fee')).toHaveLength(count);
+  });
+
+  it('提醒锚点落在年费日当天时也不再推送预提醒', () => {
+    const feeCard = makeCard({ statementDay: 5, dueOffsetDays: 18, annualFeeDate: fromYmd('2024-08-23') });
+    expect(collectCardEvents(feeCard, [], fromYmd('2026-08-23')).filter((e) => e.type === 'card_fee')).toHaveLength(0);
+    expect(collectUpcoming([feeCard], new Map(), [], fromYmd('2026-08-24'), 14).filter((i) => i.type === 'fee')).toHaveLength(0);
   });
 
   it('非前一期还款日不触发 card_fee', () => {
@@ -350,21 +371,14 @@ describe('annualFeeSchedule / card_fee 年费提醒', () => {
     expect(fee!.title).toContain('年费');
   });
 
-  it('锚点已过但年费账单未出 → upcoming 挂计入期出账日，且不再推送', () => {
+  it('年费日已过且未收到账单时，预提醒结束，不等待预计出账日', () => {
     // 年费日 8-20 → 计入 2026-09 期；锚点 2026-08 还款日 8-23，8-25 锚点已过而 2026-09 账单未出
     const feeCard = makeCard({ statementDay: 5, dueOffsetDays: 18, annualFeeDate: fromYmd('2024-08-20') });
     const schedule = annualFeeSchedule(feeCard, [], fromYmd('2026-08-25'));
-    expect(schedule!.feePeriod).toBe('2026-09');
+    expect(schedule!.feeDate).toEqual(fromYmd('2027-08-20'));
 
     const items = collectUpcoming([feeCard], new Map(), [], fromYmd('2026-08-25'), 30);
-    const fee = items.find((i) => i.type === 'fee');
-    expect(fee).toBeDefined();
-    // 待出账的年费挂在计入期出账日（2026-09-05），不冒充"今天"发生的事项
-    expect(fee!.date).toBe('2026-09-05');
-    expect(fee!.daysLeft).toBe(11);
-    expect(fee!.detail).toContain('2026-09');
-
-    // 持续可见只作用于 UI，推送仍只发生在锚点日当天
+    expect(items.filter((i) => i.type === 'fee')).toHaveLength(0);
     expect(collectCardEvents(feeCard, [], fromYmd('2026-08-25')).filter((e) => e.type === 'card_fee')).toHaveLength(0);
   });
 
@@ -407,13 +421,15 @@ describe('annualFeeSchedule / card_fee 年费提醒', () => {
       paidStatus: 'unpaid',
       annualFeeAmount: 200,
     };
-    const items = collectUpcoming([card], new Map([[1, [bill]]]), [], fromYmd('2026-08-01'), 30);
+    const feeCard = makeCard({ ...card, annualFeeDate: fromYmd('2024-07-20') });
+    const items = collectUpcoming([feeCard], new Map([[1, [bill]]]), [], fromYmd('2026-08-01'), 30);
     const due = items.find((i) => i.type === 'due');
     const statement = items.find((i) => i.type === 'statement');
     expect(due).toBeDefined();
     expect(statement).toBeDefined();
     expect(due!.annualFeeAmount).toBe(200);
     expect(statement!.annualFeeAmount).toBe(200);
+    expect(items.filter((i) => i.type === 'fee')).toHaveLength(0);
   });
 });
 

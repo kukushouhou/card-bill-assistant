@@ -278,14 +278,7 @@ function PreAnnualFeeBanner({
   if (unhandled.length === 0) return null;
   const first = unhandled[0]!;
   const urgent = first.daysUntilFee <= 3;
-  const whenText =
-    first.daysUntilFee < 0
-      ? '已过年费日'
-      : first.daysUntilFee === 0
-        ? '今天'
-        : first.daysUntilFee === 1
-          ? '明天'
-          : `${first.daysUntilFee} 天后`;
+  const whenText = first.daysUntilFee === 1 ? '明天' : `${first.daysUntilFee} 天后`;
 
   return (
     <section className="dm-card dm-notice-banner" role="status" aria-label="年费日提醒">
@@ -1639,7 +1632,7 @@ export default function Dashboard() {
   );
 
   const feeNotice = summary?.annualFeeNotice ?? null;
-  const preFees = insights?.preAnnualFees ?? [];
+  const preFees = (insights?.preAnnualFees ?? []).filter((fee) => fee.daysUntilFee > 0);
   const unhandledPreFees = preFees.filter((f) => !f.handled);
   const handledPreFees = preFees.filter((f) => f.handled);
 

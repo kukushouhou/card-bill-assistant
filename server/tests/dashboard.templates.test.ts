@@ -50,9 +50,9 @@ describe('首页模板共用的账单事实', () => {
     const settled = await dashboardSchedule(fromYmd('2026-11-21'));
     expect(settled.statements.find(g => g.date === '2026-11-20')).toBeUndefined();
   });
-  it('十二月收取但计入次年一月的年费在一月出账前仍然可见', async () => {
+  it('跨年后不再保留去年十二月的年费预提醒，下一次年费顺延至本年', async () => {
     mocks.cards.mockResolvedValue([{ ...card, id: 1, annualFeeDate: fromYmd('2025-12-28') }]);
     mocks.bills.mockResolvedValue([]);
-    expect((await dashboardSchedule(fromYmd('2026-01-10'))).fees[0]).toMatchObject({ chargeDate: '2025-12-28', date: '2026-01-20' });
+    expect((await dashboardSchedule(fromYmd('2026-01-10'))).fees[0]).toMatchObject({ chargeDate: '2026-12-28', date: '2027-01-20' });
   });
 });

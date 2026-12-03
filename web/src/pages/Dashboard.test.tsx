@@ -521,7 +521,7 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     await waitFor(() => expect(within(trendRegion).queryByText('趋势服务瞬断')).toBeNull());
   });
 
-  it('年费预提醒区分已过年费日与今天，且后台刷新失败时核心概览与待办保留已渲染内容', async () => {
+  it.each([-6, 0])('年费当天及已过年费日不再预提醒，刷新失败保留概览与待办：剩余 %s 天', async (daysUntilFee) => {
     const baseGet = apiMocks.get.getMockImplementation()!;
     let failRefresh = false;
     apiMocks.get.mockImplementation(async (path: string) => {
@@ -540,7 +540,7 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
               feeDate: '2026-09-25',
               feeStatement: '2026-10-20',
               feePeriod: '2026-10',
-              daysUntilFee: -6,
+              daysUntilFee,
               handled: false,
             },
           ],
@@ -550,12 +550,11 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     });
 
     renderDashboardWithNavAnchors();
-    const preBanner = await screen.findByRole('status', { name: '年费日提醒' });
-    expect(preBanner.textContent).toContain('已过年费日（09-25）');
-    expect(preBanner.textContent).not.toContain('今天（09-25）');
-
     // 确认核心概览与待办已正常渲染
     expect(await screen.findByText('当前待还')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('region', { name: '下次出账与免息期' })).toBeTruthy());
+    expect(screen.queryByRole('status', { name: '年费日提醒' })).toBeNull();
+    expect(screen.queryByText(/已过年费日/)).toBeNull();
     const todoRegion = screen.getByRole('region', { name: '待还与待办' });
     expect(within(todoRegion).getByText('招商银行')).toBeTruthy();
 
@@ -567,6 +566,34 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     );
     expect(screen.getByText('当前待还')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: '待还与待办' })).getByText('招商银行')).toBeTruthy();
+  });
+
+  it('仅未来年费日保留预提醒，当天及过期项不计入待核对数量，实际年费仍提示', async () => {
+    const baseGet = apiMocks.get.getMockImplementation()!;
+    apiMocks.get.mockImplementation(async (path: string) => {
+      const data = await baseGet(path);
+      if (path === '/api/dashboard/summary') {
+        return { ...data, annualFeeNotice: { billId: 101, chargeKey: 'a'.repeat(64), bankName: '农业银行',
+          cardTail: '5097', period: '2026-09', currency: 'CNY', amount: 200 } };
+      }
+      if (path === '/api/dashboard/insights') {
+        return { ...data, preAnnualFees: [-1, 0, 1, 2].map((daysUntilFee, index) => ({
+          cardId: index + 1, bankName: '测试银行', tail: ['1111', '2222', '3333', '4444'][index],
+          feeDate: `2026-09-0${index + 1}`, feeStatement: '2026-09-20', feePeriod: '2026-09',
+          daysUntilFee, handled: false,
+        })) };
+      }
+      return data;
+    });
+
+    renderDashboardWithNavAnchors();
+    const banner = await screen.findByRole('status', { name: '年费日提醒' });
+    expect(banner.textContent).toContain('明天（09-03）');
+    expect(banner.textContent).toContain('3333');
+    expect(banner.textContent).toContain('另有 1 张卡待核对');
+    expect(banner.textContent).not.toContain('1111');
+    expect(banner.textContent).not.toContain('2222');
+    expect((await screen.findByRole('status', { name: '已产生年费' })).textContent).toContain('200.00');
   });
 
   it('非默认视图分支（分栏磁贴外币展示、波峰日跨 6 天后大额峰值、主次分栏底部通栏顺序）均准确渲染', async () => {

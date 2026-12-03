@@ -142,6 +142,30 @@ describe('首页多维统计洞察聚合 (dashboardInsights)', () => {
     mocks.appSettingFindUnique.mockResolvedValue(null);
   });
 
+  it.each([
+    ['2026-11-23', 1],
+    ['2026-11-24', 0],
+    ['2026-11-25', 0],
+    ['2026-12-04', 0],
+    ['2026-12-23', 0],
+  ])('没有年费账单时，首页预提醒仅保留到年费日前一天：%s', async (date, count) => {
+    const card = {
+      id: 1, bankName: '农业银行', cardLast4: '5097', displayLast4: '5097',
+      currency: 'CNY', statementDay: 23, dueRule: 'offset', dueDay: null, dueOffsetDays: 20,
+      status: 'active', hidden: false, businessRole: 'standalone', businessPrimaryId: null,
+      annualFeeDate: fromYmd('2025-11-24'), createdAt: fromYmd('2025-01-01'),
+    };
+    mocks.snapshot.mockResolvedValue({ allCards: [card], scopeCards: [card], bills: [], rows: [] });
+
+    const result = await dashboardInsights(fromYmd(date));
+    expect(result.preAnnualFees).toHaveLength(count);
+    if (count > 0) {
+      expect(result.preAnnualFees[0]).toMatchObject({ feeDate: '2026-11-24', feeStatement: '2026-12-23' });
+    } else {
+      expect(result.statementsExtended.some((item) => item.feeMonth)).toBe(false);
+    }
+  });
+
   it('排除 auto-none 零账单不进走势与应还总额，按上海时区归属月初交易，准确区分无最低额账单与待收账单未出账额', async () => {
     const now = fromYmd('2026-11-21');
     const cmbCard = {

@@ -100,12 +100,9 @@ function money(currency: string, amount: number): string {
 
 /**
  * 年费收取时间表：下一次年费日、计入账期、前一期账期与其还款日。
- * 提醒锚点 = 前一期账单还款日。年费日在出账日之后时锚点可能晚于收取日
- * （此时年费已入账但账单未出，仍提示"将计入下期账单"），因此候选含今年已过
- * 但账单未出的收取日；该期账单已出则顺延至明年。
- * 「待出账」状态（fee.prevDue < today）只在计入期出账日之前有效：出账日已过
- * 仍未见账单视为陈旧候选（历史账期缺失），顺延明年，不再挂在当天骚扰。
- * 推送仍只发生在锚点日当天，由调用方控制。
+ * 预提醒只保留到年费日前一天；当天即顺延至下一年，不因账单尚未收到而继续提醒。
+ * 该期账单已出也顺延至下一年，实际收取的年费由账单提醒独立处理。
+ * 提醒锚点仍为前一期账单还款日；只有锚点早于年费日时才可能触发当次推送。
  */
 export function annualFeeSchedule(
   card: CardLike,
@@ -116,20 +113,19 @@ export function annualFeeSchedule(
   const anchor = ymd(shanghaiMidnight(card.annualFeeDate));
   const feeMonth = Number(anchor.slice(5, 7));
   const feeDay = Number(anchor.slice(8, 10));
-  const { year: ty } = monthParts(today);
-  // 上年十二月收取的年费可能计入今年一月尚未出账的账期。
-  const candidates = [ty - 1, ty, ty + 1].map(year => dayOfMonthClamped(year, feeMonth, feeDay));
+  const currentDay = shanghaiMidnight(today);
+  const { year: ty } = monthParts(currentDay);
+  const candidates = [ty, ty + 1].map(year => dayOfMonthClamped(year, feeMonth, feeDay));
 
   for (const feeDate of candidates) {
+    if (feeDate <= currentDay) continue;
     // 年费落入的账期：年费日之后（含当天）最近的出账日所在月
     const feeOnOrBeforeStatement = dayOf(feeDate) <= card.statementDay;
     const feePeriodParts = feeOnOrBeforeStatement ? monthParts(feeDate) : monthParts(feeDate, 1);
     const feePeriod = `${feePeriodParts.year}-${String(feePeriodParts.month).padStart(2, '0')}`;
     // 年费账单已出则该次不再提示，顺延候选
     if (bills.some((b) => b.period === feePeriod)) continue;
-    // 该期出账日已过仍未见账单 → 候选已陈旧（账单大概率缺失），顺延明年
     const feeStatement = computeCycle(card, feePeriodParts.year, feePeriodParts.month, null).statementDate;
-    if (feeStatement < today) continue;
 
     // 前一期账单及其还款日（提醒锚点）
     const prev = monthParts(feeDate, feeOnOrBeforeStatement ? -1 : 0);
@@ -417,8 +413,8 @@ export function collectUpcoming(
       }
     }
 
-    // 年费即将出账：锚点（前一期账单还款日）未到挂锚点日；锚点已过但年费账单
-    // 未出（已计入待出账）挂计入期出账日，持续可见直到该期账单实际出账
+    // 年费预提醒仅保留到年费日前一天：锚点未到挂锚点日，锚点已过挂预计出账日。
+    // 到了年费日，annualFeeSchedule 会顺延至下一年，不再保留本次预提醒。
     const fee = annualFeeSchedule(card, bills, today);
     if (fee) {
       const feePending = fee.prevDue < today;
