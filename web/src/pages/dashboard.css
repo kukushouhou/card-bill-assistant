@@ -1686,7 +1686,6 @@ html[data-mode="dark"] .dm-tag.dm-overdue-solid {
   border: 2px solid var(--primary);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 28%, transparent);
   pointer-events: none;
-  transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
 }
 
 .dtour-pop {

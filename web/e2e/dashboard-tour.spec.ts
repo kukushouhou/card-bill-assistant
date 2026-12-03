@@ -1,4 +1,70 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
+
+// 保留真实滚动条，覆盖首页数据加载后可用宽度缩小的桌面场景。
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
+async function expectSpotlightAligned(target: Locator) {
+  await expect.poll(() => target.evaluate((element) => {
+    const targetRect = element.getBoundingClientRect();
+    const ring = document.querySelector('.dtour-ring')!.getBoundingClientRect();
+    const masks = Array.from(document.querySelectorAll('.dtour-mask'), (mask) => mask.getBoundingClientRect());
+    const pop = document.querySelector<HTMLElement>('.dtour-pop')!;
+    const arrow = pop.querySelector('.dtour-arrow')!.getBoundingClientRect();
+    return Math.max(
+      Math.abs(ring.left - Math.max(2, targetRect.left - 5)),
+      Math.abs(ring.top - Math.max(2, targetRect.top - 5)),
+      Math.abs(ring.width - targetRect.width - 10),
+      Math.abs(ring.height - targetRect.height - 10),
+      Math.abs(masks[0]!.bottom - ring.top),
+      Math.abs(masks[1]!.right - ring.left),
+      Math.abs(masks[2]!.left - Math.min(innerWidth, ring.right)),
+      Math.abs(masks[3]!.top - Math.min(innerHeight, ring.bottom)),
+      pop.dataset.placement === 'right'
+        ? Math.abs(arrow.top + arrow.height / 2 - ring.top - ring.height / 2)
+        : Math.abs(arrow.left + arrow.width / 2 - ring.left - ring.width / 2),
+    );
+  }), { message: '高亮框、遮罩开口和箭头应一起对准当前目标' }).toBeLessThanOrEqual(1.5);
+}
+
+test('首页数据延后加载出现滚动条时，高亮框持续跟随自定义按钮', async ({ page, request }, testInfo) => {
+  await request.post('/__fixture', {
+    data: { reset: true, authed: true, installed: true, upgrade: null, failNext: null, tourSeen: [] },
+  });
+  await request.put('/api/skins/active', { data: { id: 'warm-ledger', version: '1.0.0' } });
+  await page.addInitScript(() => localStorage.setItem('appearance.mode', 'light'));
+  await page.setViewportSize({ width: 1440, height: 1080 });
+
+  let releaseData!: () => void;
+  const dataReady = new Promise<void>((resolve) => { releaseData = resolve; });
+  await page.route('**/api/dashboard/**', async (route) => {
+    await dataReady;
+    await route.continue();
+  });
+  try {
+    await page.goto('/');
+    await expect(page.getByTestId('dashboard-tour')).toBeVisible();
+    const target = page.locator('[data-tour-id="tour-customize"]');
+    await expectSpotlightAligned(target);
+    const initialLeft = await target.evaluate((element) => element.getBoundingClientRect().left);
+    expect(await page.evaluate(() => document.documentElement.clientWidth)).toBe(1440);
+
+    // 模拟晚于原来 120ms 补测的接口返回；不能靠固定延时侥幸避开布局变化。
+    await page.waitForTimeout(300);
+    releaseData();
+    await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBeLessThan(1440);
+    await expect.poll(() => target.evaluate((element) => element.getBoundingClientRect().left)).toBeLessThan(initialLeft);
+    await expectSpotlightAligned(target);
+    await page.screenshot({ path: testInfo.outputPath('tour-late-scrollbar.png') });
+
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await expectSpotlightAligned(target);
+    await page.evaluate(() => window.scrollTo(0, 40));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(40);
+    await expectSpotlightAligned(target);
+  } finally {
+    releaseData();
+  }
+});
 
 test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重且双端配置独立保存', async ({ page, request }, testInfo) => {
   const consoleErrors: string[] = [];
@@ -25,19 +91,23 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   await expect(tour).toBeVisible();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('1 / 4');
   await expect(tour).toContainText('自定义电脑端首页');
+  await expectSpotlightAligned(page.locator('[data-tour-id="tour-customize"]'));
   await page.screenshot({ path: testInfo.outputPath('tour-pc-step1.png'), animations: 'disabled' });
 
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('2 / 4');
   await expect(tour).toContainText('账单中心');
+  await expectSpotlightAligned(page.getByRole('menuitem', { name: '账单中心' }));
 
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('3 / 4');
   await expect(tour).toContainText('账单明细');
+  await expectSpotlightAligned(page.getByRole('menuitem', { name: '账单明细' }));
 
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('4 / 4');
   await expect(tour).toContainText('卡片管理');
+  await expectSpotlightAligned(page.getByRole('menuitem', { name: '卡片管理' }));
 
   await tour.getByRole('button', { name: '完成' }).click();
   await expect(tour).toHaveCount(0);
@@ -59,11 +129,13 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('1 / 2');
   await expect(tour).toContainText('手机端独立首页');
   await expect(tour).toContainText('不会影响电脑端布局');
+  await expectSpotlightAligned(page.locator('[data-tour-id="tour-customize"]'));
   await page.screenshot({ path: testInfo.outputPath('tour-mobile-step1.png'), animations: 'disabled' });
 
   await tour.getByRole('button', { name: '下一步' }).click();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('2 / 2');
   await expect(tour).toContainText('更多功能');
+  await expectSpotlightAligned(page.locator('.adm-tab-bar-item').filter({ has: page.locator('[data-tour-id="tour-more"]') }));
   await tour.getByRole('button', { name: '完成' }).click();
 
   // 4. 手机端「更多」（方案 A 圆角分组列表）：浅色/深色切换、窄屏防溢出与四项子页面往返

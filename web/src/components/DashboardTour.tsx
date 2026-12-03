@@ -162,21 +162,31 @@ export function DashboardTour({ isMobile, seenTips, enabled, onMarkSeen }: Dashb
     }
     const r = target.getBoundingClientRect();
     const pad = 5;
-    setRect({
+    const nextRect = {
       top: Math.max(2, r.top - pad),
       left: Math.max(2, r.left - pad),
       width: Math.max(28, r.width + pad * 2),
       height: Math.max(24, r.height + pad * 2),
-    });
+    };
+    setRect((prev) =>
+      prev && prev.top === nextRect.top && prev.left === nextRect.left
+        && prev.width === nextRect.width && prev.height === nextRect.height
+        ? prev
+        : nextRect,
+    );
     if (popRef.current) {
       const pr = popRef.current.getBoundingClientRect();
       if (pr.width > 0 && pr.height > 0) {
-        setPopSize({ width: pr.width, height: pr.height });
+        setPopSize((prev) =>
+          prev.width === pr.width && prev.height === pr.height
+            ? prev
+            : { width: pr.width, height: pr.height },
+        );
       }
     }
   }, [currentStep]);
 
-  // 仅在步骤切换时做一次性定位滚动（避让手机吸顶顶栏与底栏），禁止在 scroll 监听内抢夺用户滚动手势
+  // 仅在步骤切换时做一次性定位滚动（避让手机吸顶顶栏与底栏），持续测量时不抢夺用户滚动手势
   useLayoutEffect(() => {
     if (!currentStep) {
       setRect(null);
@@ -191,16 +201,16 @@ export function DashboardTour({ isMobile, seenTips, enabled, onMarkSeen }: Dashb
         target.scrollIntoView({ block: 'center', inline: 'nearest' });
       }
     }
-    updateMeasure();
-    const raf = window.requestAnimationFrame(updateMeasure);
-    const timer = window.setTimeout(updateMeasure, 120);
-    window.addEventListener('resize', updateMeasure);
-    window.addEventListener('scroll', updateMeasure, true);
+    // 数据加载、滚动条和皮肤切换都可能只移动目标而不改变其尺寸。
+    // 引导显示期间逐帧测量实际位置，仅在几何变化时更新；结束后停止跟踪。
+    let raf: number;
+    const trackPosition = () => {
+      updateMeasure();
+      raf = window.requestAnimationFrame(trackPosition);
+    };
+    trackPosition();
     return () => {
       window.cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
-      window.removeEventListener('resize', updateMeasure);
-      window.removeEventListener('scroll', updateMeasure, true);
     };
   }, [currentStep, isMobile, updateMeasure]);
 
