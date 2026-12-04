@@ -9,8 +9,8 @@
 
 一个面向个人自托管的信用卡账单与到期提醒工具。自动读取银行账单邮件，提供可自由定制的首页看板，并将信用卡账单、日常账单和到期提醒集中在「账单中心」，支持还款登记、交易查询、年费提醒及多渠道推送。电脑端与手机端分别设计交互、独立保存布局偏好，提供完整皮肤包和浅色、深色模式。
 
-- 当前稳定版本：`v0.9.1`（[查看本版本完整发布说明](./docs/releases/v0.9.1.md)）
-- 官方容器镜像：`ghcr.io/kukushouhou/card-bill-assistant:0.9.1`
+- 当前稳定版本：`v0.9.2`（[查看本版本完整发布说明](./docs/releases/v0.9.2.md)）
+- 官方容器镜像：`ghcr.io/kukushouhou/card-bill-assistant:0.9.2`
 
 > 该项目处理邮箱授权码和信用卡信息，建议仅部署在可信设备上，使用 HTTPS，并定期备份数据库与 `.env`。不要将应用或 MySQL 端口直接暴露到公网。
 
@@ -146,6 +146,7 @@
 - **导出与制作**：内置、自定义皮肤均可连同素材导出，用作备份或制作范本；提供可直接安装的[石墨账本示例包](./docs/skins/examples/graphite-notebook.zip)。
 - **删除与恢复**：支持删除自定义皮肤、恢复默认；删除正在使用的皮肤时明确执行「恢复默认并删除」，保留明暗偏好。
 - **跨设备偏好**：应用的皮肤在设备间同步，其他设备回到前台时更新；浅色、深色或跟随系统按浏览器独立保存，默认跟随系统。电脑顶栏和手机「更多」提供明暗快捷入口。
+- **字体大小**：在「系统设置」的「外观与皮肤」下方选择「标准」「大」「特大」，电脑端与手机端分别记忆；手机「更多」也提供字号快捷入口。换肤和切换明暗模式不会清除字号选择。
 
 皮肤通过样式文件与素材包定制，保持功能入口、操作含义和必要信息一致。制作方法见[皮肤制作规范](./docs/skins/制作规范.md)，资源持久化及接口见[部署与接口](./docs/skins/部署与接口.md)。
 
@@ -329,10 +330,10 @@ https://github.com/kukushouhou/card-bill-assistant
 
 使用 [docker-compose.yml](./docker-compose.yml)，点击链接可直接查看或复制完整配置。
 
-先克隆 `v0.9.1` 的部署文件：
+先克隆 `v0.9.2` 的部署文件：
 
 ```bash
-git clone --branch v0.9.1 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
+git clone --branch v0.9.2 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
 cd card-bill-assistant
 ```
 
@@ -382,7 +383,7 @@ MySQL 密码中的特殊字符必须进行 URL 编码。例如 `@` 为 `%40`、`
 
 | 变量 | 必填 | 默认值 | 用途 |
 | --- | :---: | --- | --- |
-| `APP_VERSION` | 否 | `0.9.1` | GHCR 镜像版本；生产环境建议固定版本 |
+| `APP_VERSION` | 否 | `0.9.2` | GHCR 镜像版本；生产环境建议固定版本 |
 | `DATABASE_URL` | 外置模式 | 无 | MySQL 连接串 |
 | `MYSQL_ROOT_PASSWORD` | 内置模式 | 脚本随机生成 | MySQL root 密码 |
 | `MYSQL_PASSWORD` | 内置模式 | 脚本随机生成 | 应用数据库账号密码 |
@@ -418,7 +419,7 @@ docker compose -f docker-compose.external.yml -f docker-compose.build.yml up -d 
 适合已经自行维护 Node.js 进程、MySQL、HTTPS 反向代理和系统服务的环境。需要 Node.js 24 与 MySQL 8：
 
 ```bash
-git clone --branch v0.9.1 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
+git clone --branch v0.9.2 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
 cd card-bill-assistant
 
 cd web

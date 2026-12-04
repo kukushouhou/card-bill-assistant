@@ -2,7 +2,8 @@ import { displayPeriod } from '../lib/displayDate';
 import { useEffect, useRef, useState } from 'react';
 import { useUnsavedExit } from '../lib/draftGuard';
 import { App, Button, Form, InputNumber, Modal, Radio, Typography } from 'antd';
-import { api, ApiError } from '../api/client';
+import { startPayment, usePaymentOperation, type PaymentRefresh, type PaymentRequest } from '../lib/paymentOperations';
+import { notifyDataChanged } from '../lib/dataChanged';
 import { currencyPrefix, formatMoney } from '../lib/money';
 import { useResetOnModeChange, useResponsive } from '../responsive';
 import MobileMarkPaidFlow from './MobileMarkPaidFlow';
@@ -51,10 +52,10 @@ function PaymentChoiceCard({
 }) {
   return (
     <Radio.Button value={value} disabled={disabled}>
-      <Typography.Text strong={selected} style={{ fontSize: 15 }}>
+      <Typography.Text strong={selected} style={{ fontSize: 'var(--ant-font-size)' }}>
         {title}
       </Typography.Text>
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0, marginTop: 6 }}>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 'var(--ant-font-size-sm)', marginBottom: 0, marginTop: 6 }}>
         {desc}
       </Typography.Paragraph>
     </Radio.Button>
@@ -74,15 +75,22 @@ export default function MarkPaidModal({
 }: {
   target: MarkPaidTarget | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: PaymentRefresh;
 }) {
   const { message } = App.useApp();
   const { isMobile } = useResponsive();
   const [choice, setChoice] = useState<Choice | null>(null);
   const [amount, setAmount] = useState<number | null>(null);
   const [paidAmount, setPaidAmount] = useState<number | null>(null);
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
+  const operation = usePaymentOperation(target);
+  const saving = operation?.status === 'pending';
+  const mounted = useRef(true);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const dirty = !isMobile && target != null && (amount !== (target.targetType === 'custom' ? target.amount ?? null : null)
     || paidAmount !== (target.billId != null && target.paidStatus === 'partial' ? target.paidAmount ?? null : null));
   const { requestExit, confirmation } = useUnsavedExit(dirty, onClose, saving);
@@ -106,107 +114,58 @@ export default function MarkPaidModal({
   const hasBill = target.billId != null;
   const currency = target.currency ?? 'CNY';
 
-  const submit = async () => {
-    if (!target || savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      if (isCustom) {
-        if (!target.occurrenceId) throw new Error('账单期次不存在');
-        if (target.paidStatus === 'paid') {
-          await api.put(`/api/reminders/occurrences/${target.occurrenceId}/paid`, { action: 'unpaid' });
-          message.success('已恢复待还');
-        } else {
-          if (target.businessType === 'dynamic_bill' && (amount == null || !Number.isFinite(amount) || amount < 0)) {
-            message.warning('请输入本期账单金额');
-            return;
-          }
-          await api.put(`/api/reminders/occurrences/${target.occurrenceId}/paid`, {
-            action: 'paid',
-            ...(target.businessType === 'dynamic_bill' ? { amount } : {}),
-          });
-          message.success('已标记还款');
-        }
-        onDone();
-        onClose();
-        return;
-      }
-      if (hasBill) {
-        // 场景 B：已有账单，PUT 更新还款状态
-        if (choice === 'unpaid') {
-          await api.put(`/api/bills/${target.billId}/paid`, { action: 'unpaid' });
-          message.success('已恢复待还');
-        } else if (choice === 'full') {
-          await api.put(`/api/bills/${target.billId}/paid`, { action: 'full' });
-          message.success('已标记全部还清');
-        } else {
-          if (paidAmount == null || !Number.isFinite(paidAmount) || paidAmount < 0) {
-            message.warning('请输入累计已还金额');
-            return;
-          }
-          await api.put(`/api/bills/${target.billId}/paid`, { action: 'partial', paidAmount });
-          message.success('已标记部分已还');
-        }
-      } else {
-        // 场景 A：缺账单补录，POST 创建手动账单
-        if (choice === 'none') {
-          await api.post('/api/bills/mark', {
-            cardId: target.cardId,
-            period: target.period,
-            currency,
-            mode: 'none',
-          });
-          message.success('已标记本期无需还款');
-        } else if (choice === 'full') {
-          if (amount == null || !Number.isFinite(amount) || amount < 0) {
-            message.warning('请输入应还金额');
-            return;
-          }
-          await api.post('/api/bills/mark', {
-            cardId: target.cardId,
-            period: target.period,
-            currency,
-            mode: 'full',
-            amount,
-          });
-          message.success('已标记全部还清');
-        } else {
-          if (amount == null || !Number.isFinite(amount) || amount < 0) {
-            message.warning('请输入应还金额');
-            return;
-          }
-          if (paidAmount == null || !Number.isFinite(paidAmount) || paidAmount < 0) {
-            message.warning('请输入累计已还金额');
-            return;
-          }
-          if (paidAmount >= amount) {
-            message.warning('已还金额应小于应还金额，全部结清请选择「全部已还清」');
-            return;
-          }
-          await api.post('/api/bills/mark', {
-            cardId: target.cardId,
-            period: target.period,
-            currency,
-            mode: 'partial',
-            amount,
-            paidAmount,
-          });
-          message.success('已标记部分已还');
-        }
-      }
-      onDone();
-      onClose();
-    } catch (err) {
-      message.error(err instanceof ApiError ? err.message : '操作失败');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+  const submitRequest = (request: PaymentRequest) => {
+    const started = startPayment(target, request, async () => {
+      if (mounted.current) return onDoneRef.current();
+      // 用户已离开来源页面时，通知当前挂载的页面更新；还款刷新不重拉走势。
+      return notifyDataChanged('payment');
+    }, text => { message.success(text); });
+    // 只在本次确认时关闭，旧请求完成后绝不操作新弹窗。
+    if (started) onClose();
   };
 
-  // 写请求已经发出后由当前共享流程接管结果，避免遮罩、Esc 或手机返回让旧响应串到新目标。
+  const submit = () => {
+    if (saving || (!isCustom && choice == null)) return;
+    if (isCustom) {
+      if (!target.occurrenceId) { message.error('账单期次不存在'); return; }
+      if (target.paidStatus !== 'paid' && target.businessType === 'dynamic_bill'
+        && (amount == null || !Number.isFinite(amount) || amount < 0)) {
+        message.warning('请输入本期账单金额'); return;
+      }
+      submitRequest({ method: 'put', url: `/api/reminders/occurrences/${target.occurrenceId}/paid`,
+        body: target.paidStatus === 'paid' ? { action: 'unpaid' }
+          : { action: 'paid', ...(target.businessType === 'dynamic_bill' ? { amount } : {}) },
+        success: target.paidStatus === 'paid' ? '已恢复待还' : '已标记还款' });
+      return;
+    }
+    if (hasBill) {
+      if (choice === 'partial' && (paidAmount == null || !Number.isFinite(paidAmount) || paidAmount < 0)) {
+        message.warning('请输入累计已还金额'); return;
+      }
+      submitRequest({ method: 'put', url: `/api/bills/${target.billId}/paid`,
+        body: { action: choice, ...(choice === 'partial' ? { paidAmount } : {}) },
+        success: choice === 'unpaid' ? '已恢复待还' : choice === 'full' ? '已标记全部还清' : '已标记部分已还' });
+      return;
+    }
+    if (choice !== 'none' && (amount == null || !Number.isFinite(amount) || amount < 0)) {
+      message.warning('请输入应还金额'); return;
+    }
+    if (choice === 'partial') {
+      if (paidAmount == null || !Number.isFinite(paidAmount) || paidAmount < 0) {
+        message.warning('请输入累计已还金额'); return;
+      }
+      if (paidAmount >= amount!) {
+        message.warning('已还金额应小于应还金额，全部结清请选择「全部已还清」'); return;
+      }
+    }
+    submitRequest({ method: 'post', url: '/api/bills/mark',
+      body: { cardId: target.cardId, period: target.period, currency, mode: choice,
+        ...(choice !== 'none' ? { amount } : {}), ...(choice === 'partial' ? { paidAmount } : {}) },
+      success: choice === 'none' ? '已标记本期无需还款' : choice === 'full' ? '已标记全部还清' : '已标记部分已还' });
+  };
+
   const dismiss = () => {
-    if (savingRef.current) return;
+    if (saving) return;
     requestExit();
   };
 
@@ -392,7 +351,7 @@ export default function MarkPaidModal({
     : `标记还款 - ${target.bankName}（${target.cardLast4}）${displayPeriod(target.period)}`;
 
   if (isMobile) {
-    return <MobileMarkPaidFlow target={target} onClose={dismiss} onDone={onDone} />;
+    return <MobileMarkPaidFlow target={target} onClose={dismiss} onSubmit={submitRequest} />;
   }
 
   const primaryAction = (

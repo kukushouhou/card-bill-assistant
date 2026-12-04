@@ -621,7 +621,7 @@ function PinVerifyModal({
 
   const content = (
     <>
-      <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 'var(--ant-font-size)' }}>
         {mode === 'reveal'
           ? `验证 PIN 后在 ${card.bankName}（${card.displayLast4}）卡片上展开完整卡信息`
           : `验证 PIN 后进入 ${card.bankName}（${card.displayLast4}）的卡信息管理`}
@@ -643,7 +643,7 @@ function PinVerifyModal({
           </Button>
         )}
       </Space.Compact>
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      <Typography.Text type="secondary" style={{ fontSize: 'var(--ant-font-size-sm)' }}>
         连续 5 次失败将锁定 15 分钟；{isMobile ? '流程退出' : '弹窗关闭'}即清除。
       </Typography.Text>
     </>
@@ -778,7 +778,7 @@ function SecretModal({
       <Row gutter={24}>
         {/* 左栏：已存信息 + 安全说明 */}
         <Col xs={24} lg={11}>
-          <Typography.Title level={5} style={{ fontSize: 14, marginTop: 0 }}>
+          <Typography.Title level={5} style={{ marginTop: 0 }}>
             已存信息
           </Typography.Title>
           <Descriptions column={1} size="small" bordered>
@@ -790,13 +790,13 @@ function SecretModal({
             </Descriptions.Item>
             <Descriptions.Item label="CVV">{loadingView ? '读取中…' : masked(secrets?.cvv)}</Descriptions.Item>
           </Descriptions>
-          <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
+          <Typography.Paragraph type="secondary" style={{ fontSize: 'var(--ant-font-size-sm)', marginTop: 12, marginBottom: 0 }}>
             卡号 / 有效期 / CVV 使用「环境密钥 + PIN」双密钥加密存储，PIN 不落库；忘记 PIN 将无法找回。
           </Typography.Paragraph>
         </Col>
         {/* 右栏：录入/编辑表单 */}
         <Col xs={24} lg={13}>
-          <Typography.Title level={5} style={{ fontSize: 14, marginTop: 0 }}>
+          <Typography.Title level={5} style={{ marginTop: 0 }}>
             {card.hasSecret ? '编辑（留空字段保存后清除）' : '录入'}
           </Typography.Title>
           <Form form={form} layout="vertical" onFinish={save}>
@@ -1180,7 +1180,7 @@ function BankCardItem({
           {/* 右上角：别名 + 异常状态旗标 */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {card.nickname && (
-              <Typography.Text style={{ color: 'rgba(255,255,255,0.92)', fontSize: 12, fontWeight: 500 }}>
+              <Typography.Text style={{ color: 'rgba(255,255,255,0.92)', fontSize: 'var(--ant-font-size-sm)', fontWeight: 500 }}>
                 {card.nickname}
               </Typography.Text>
             )}
@@ -1224,32 +1224,32 @@ function BankCardItem({
           <div className="bank-card-amount">
             <div className="bank-card-label">{showCurrentCycle ? '本期应还' : '当前账单'}</div>
             {!showCurrentCycle ? (
-              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 13, opacity: 0.85 }}>
+              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
                 暂无待还账单
               </div>
             ) : card.currentCycle.unpaidBillCount > 1 ? (
               <div className="bank-card-value">{card.currentCycle.unpaidBillCount} 笔待还账单</div>
             ) : card.currentCycle.amount === 0 && card.currentCycle.paidStatus === 'paid' ? (
-              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 13, opacity: 0.85 }}>
+              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
                 无需还款
               </div>
             ) : card.currentCycle.amount != null ? (
               <div className="bank-card-value">
                 {formatMoney(card.currentCycle.amount, card.currentCycle.currency ?? card.currency)}
                 {card.currentCycle.paidStatus === 'paid' && (
-                  <span style={{ fontSize: 12, marginLeft: 4, opacity: 0.85 }}>已还清</span>
+                  <span style={{ fontSize: 'var(--ant-font-size-sm)', marginLeft: 4, opacity: 0.85 }}>已还清</span>
                 )}
               </div>
             ) : card.currentCycle.billCount > 1 && card.currentCycle.unpaidBillCount === 0 ? (
-              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 13, opacity: 0.85 }}>
+              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
                 {card.currentCycle.billCount} 笔账单已还清
               </div>
             ) : card.currentCycle.hasBill || card.currentCycle.missing ? (
-              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 13, opacity: 0.85 }}>
+              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
                 未取得账单
               </div>
             ) : (
-              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 13, opacity: 0.85 }}>
+              <div className="bank-card-value" style={{ fontWeight: 400, fontSize: 'var(--ant-font-size)', opacity: 0.85 }}>
                 —
               </div>
             )}
@@ -1765,7 +1765,7 @@ export default function Cards() {
 
   // 升级迁移等全局流程改写业务数据后，挂载中的卡片列表重新加载。
   useDataChanged(() => {
-    void load({ freshAfterInFlight: true }).catch(() => undefined);
+    return load({ freshAfterInFlight: true }).then(() => true, () => false);
   });
 
   const beginWrite = useCallback(() => {

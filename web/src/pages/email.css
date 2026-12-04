@@ -5,14 +5,14 @@
   align-items: start;
 }
 .email-account-identity { display: grid; gap: 4px; overflow-wrap: anywhere; }
-.email-account-host { font-size: 12px; color: var(--text-secondary); }
+.email-account-host { font-size: var(--ant-font-size-sm); color: var(--text-secondary); }
 @media (min-width: 1200px) { .email-account-host { display: none; } }
 
 .email-history-progress { display: grid; gap: 16px; }
 .email-progress-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .email-progress-heading > div { display: flex; align-items: baseline; gap: 12px; }
-.email-progress-heading > div > span, .email-progress-count { color: var(--text-secondary); font-size: 13px; }
-.email-progress-heading > div > strong { color: var(--primary); font-size: 30px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.email-progress-heading > div > span, .email-progress-count { color: var(--text-secondary); font-size: var(--ant-font-size); }
+.email-progress-heading > div > strong { color: var(--primary); font-size: var(--ant-font-size-heading-2); line-height: 1.2; font-variant-numeric: tabular-nums; }
 .email-progress-count strong { color: var(--text); }
 .email-account-facts { padding-block: 12px; margin-top: 12px; border-top: 1px solid var(--border); }
 .email-account-facts .info-field { flex-wrap: nowrap; }
@@ -34,10 +34,13 @@
   }
 
   .mobile-email-editor-aux-row .ant-btn {
-    min-height: 44px;
+    min-height: var(--ant-control-height);
     height: auto;
     padding-inline: 8px;
     color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-email-editor-main-row {
@@ -50,8 +53,11 @@
   .mobile-email-editor-main-row .ant-btn {
     width: 100%;
     min-width: 0;
-    min-height: 44px;
+    min-height: var(--ant-control-height);
     height: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-email-account-unbind.ant-btn {
@@ -87,7 +93,7 @@
 }
 
 .email-history-maint-desc {
-  font-size: 12.5px;
+  font-size: var(--ant-font-size-sm);
   color: var(--text-secondary);
 }
 
@@ -136,18 +142,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--ant-font-size);
   font-weight: 650;
 }
 
 .email-resync-scope-desc {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   line-height: 1.45;
   color: var(--text-secondary);
 }
 
 .email-resync-note {
-  font-size: 12.5px;
+  font-size: var(--ant-font-size-sm);
   color: var(--text-secondary);
   margin: 0;
 }

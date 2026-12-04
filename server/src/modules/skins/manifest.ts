@@ -15,7 +15,8 @@ const visualTokens = z.object({
   chartColors: z.array(color).min(2).max(12),
   chart: z.object({
     lineWidth: z.number().min(1).max(6), pointSize: z.number().min(0).max(8),
-    gridWidth: z.number().min(0).max(3), axisFontSize: z.number().min(11).max(16),
+    // 旧包仍可携带该字段；绘制字号统一来自 Ant Design，新包可省略。
+    gridWidth: z.number().min(0).max(3), axisFontSize: z.number().min(11).max(16).optional(),
   }).strict().optional(),
 }).strict();
 const icons = z.record(z.string().regex(/^[A-Z][A-Za-z0-9]{1,63}$/), filePath);

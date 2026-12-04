@@ -46,6 +46,57 @@ jobs:
         working-directory: web
         run: npm run build
 
+  database-auth:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-only
+          MYSQL_DATABASE: auth_compat_test
+          MYSQL_USER: auth_probe
+          MYSQL_PASSWORD: ci-probe-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --protocol=tcp --host=127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DATABASE_URL: mysql://auth_probe:ci-probe-only@127.0.0.1:3306/auth_compat_test
+      DB_AUTH_TEST_URL: mysql://auth_probe:ci-probe-only@127.0.0.1:3306/auth_compat_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+      - name: Verify first full authentication
+        working-directory: server
+        run: npm run test:db-auth
+      - name: Restart isolated MySQL and wait for readiness
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker restart "$MYSQL_CONTAINER"
+          for attempt in $(seq 1 60); do
+            if docker exec "$MYSQL_CONTAINER" mysqladmin ping --protocol=tcp --host=127.0.0.1 --silent >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify full authentication after restart
+        working-directory: server
+        env:
+          DB_AUTH_TEST_STAGE: after-restart
+        run: npm run test:db-auth
+
   docker:
     runs-on: ubuntu-latest
     env:

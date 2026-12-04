@@ -7,14 +7,14 @@
 @media (width < 1024px) {
   .cards-mobile-controls {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 44px 82px;
+    grid-template-columns: minmax(0, 1fr) var(--ant-control-height) max-content;
     align-items: center;
     gap: 8px;
     margin-bottom: 12px;
   }
 
   .cards-mobile-controls .adm-search-bar {
-    --height: 44px;
+    --height: var(--ant-control-height);
     --border-radius: var(--radius);
     --background: var(--surface);
   }
@@ -22,13 +22,16 @@
   .cards-mobile-toolbar-button.ant-btn,
   .cards-mobile-add-trigger.ant-btn {
     min-width: 0;
-    height: 44px;
-    min-height: 44px;
+    height: auto;
+    min-height: var(--ant-control-height);
     border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .cards-mobile-toolbar-button.ant-btn {
-    width: 44px;
+    width: var(--ant-control-height);
     padding: 0;
     color: var(--text-secondary);
     background: color-mix(in srgb, var(--surface) 96%, transparent);
@@ -41,8 +44,8 @@
   }
 
   .cards-mobile-add-trigger.ant-btn {
-    width: 82px;
-    padding-inline: 10px;
+    width: auto;
+    padding-inline: var(--ant-padding-sm);
     font-weight: 600;
   }
 
@@ -115,12 +118,12 @@
 
   .cards-mobile-bank-card .bank-card-no {
     min-width: 0;
-    font-size: clamp(16px, 4.8vw, 21px);
+    font-size: var(--ant-font-size-heading-4);
     letter-spacing: clamp(1.5px, 0.8vw, 4px);
   }
 
   .cards-mobile-bank-card .bank-card-no .bank-card-no-full {
-    font-size: 15px;
+    font-size: var(--ant-font-size);
     letter-spacing: 2px;
   }
 
@@ -177,7 +180,7 @@
     place-items: center;
     border-radius: 15px;
     color: var(--surface);
-    font-size: 20px;
+    font-size: var(--ant-font-size-heading-4);
     box-shadow: 0 8px 18px rgba(15, 23, 42, 0.2);
   }
 
@@ -189,16 +192,18 @@
   }
 
   .cards-mobile-action-list .ant-btn {
-    min-height: 48px;
+    min-height: var(--ant-control-height-lg);
     justify-content: flex-start;
     padding-inline: 12px;
     border-radius: var(--radius);
-    font-size: 15px;
+    font-size: var(--ant-font-size);
+    display: inline-flex;
+    align-items: center;
   }
 
   .cards-mobile-action-list .ant-btn .anticon {
     width: 22px;
-    font-size: 17px;
+    font-size: var(--ant-font-size-lg);
   }
 
   .cards-mobile-sort-sheet,
@@ -232,7 +237,7 @@
 
   .cards-mobile-sort-options .ant-radio-button-wrapper {
     display: flex;
-    min-height: 48px;
+    min-height: var(--ant-control-height-lg);
     align-items: center;
     justify-content: space-between;
     padding-inline: 14px;
@@ -298,7 +303,7 @@
 
   .cards-mobile-status-options .ant-radio-button-wrapper {
     display: flex;
-    min-height: 78px;
+    min-height: calc(var(--ant-control-height) + var(--ant-control-height-sm));
     height: auto;
     flex-direction: column;
     justify-content: center;
@@ -310,6 +315,7 @@
     white-space: normal;
     box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
     transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+    align-items: center;
   }
 
   .cards-mobile-status-options .ant-radio-button-wrapper::before {
@@ -332,7 +338,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 15px;
+    font-size: var(--ant-font-size);
     font-weight: 650;
   }
 
@@ -343,7 +349,7 @@
   .cards-mobile-status-option-desc {
     margin-top: 5px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-status-actions {
@@ -360,8 +366,11 @@
   }
 
   .cards-mobile-status-actions .ant-btn {
-    min-height: 48px;
+    min-height: var(--ant-control-height-lg);
     border-radius: var(--radius);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .cards-mobile-detail-flow .mobile-flow-body {
@@ -403,26 +412,26 @@
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-no {
     margin-block: 12px 10px;
-    font-size: clamp(15px, 4.6vw, 19px);
+    font-size: var(--ant-font-size-heading-4);
     letter-spacing: clamp(1.2px, 0.8vw, 4px);
   }
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-no .bank-card-no-full {
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     letter-spacing: 1.5px;
   }
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-secret-value,
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-holder {
-    font-size: 11px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-label {
-    font-size: 10px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-carousel .cards-mobile-bank-card .bank-card-value {
-    font-size: 13px;
+    font-size: var(--ant-font-size);
   }
 
   .cards-mobile-detail-summary,
@@ -443,7 +452,7 @@
     justify-content: space-between;
     gap: 10px;
     color: var(--warning);
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     font-weight: 650;
   }
 
@@ -466,7 +475,7 @@
 
   .cards-mobile-detail-total strong {
     color: var(--text);
-    font-size: 28px;
+    font-size: var(--ant-font-size-heading-2);
     font-weight: 600;
     line-height: 1.12;
     letter-spacing: -0.035em;
@@ -474,11 +483,11 @@
 
   .cards-mobile-detail-total span {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-total.is-text strong {
-    font-size: 22px;
+    font-size: var(--ant-font-size-heading-4);
     letter-spacing: -0.02em;
   }
 
@@ -499,13 +508,13 @@
 
   .cards-mobile-detail-facts span {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-facts strong {
     overflow: hidden;
     color: var(--text);
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -529,7 +538,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 15px;
+    font-size: var(--ant-font-size-lg);
   }
 
   .cards-mobile-detail-section-heading .anticon {
@@ -584,7 +593,7 @@
   .cards-mobile-detail-bill-amount strong {
     overflow: hidden;
     color: var(--text);
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -592,7 +601,7 @@
   .cards-mobile-detail-period small,
   .cards-mobile-detail-bill-amount small {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-bill-amount {
@@ -612,7 +621,7 @@
     justify-content: space-between;
     gap: 10px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-bill-meta .ant-btn {
@@ -645,19 +654,19 @@
   .cards-mobile-detail-transaction strong {
     overflow: hidden;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--ant-font-size);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .cards-mobile-detail-transaction span {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
   }
 
   .cards-mobile-detail-transaction > .ant-typography {
     flex: 0 0 auto;
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     white-space: nowrap;
   }
 
@@ -669,12 +678,15 @@
     justify-content: center;
     gap: 8px;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--ant-font-size);
     text-align: center;
   }
 
   .cards-mobile-detail-more-bills.ant-btn {
-    min-height: 48px;
+    min-height: var(--ant-control-height-lg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 
@@ -685,12 +697,12 @@
   }
 
   .cards-mobile-bank-card .bank-card-no {
-    font-size: clamp(18px, calc(2.4vw + 0.7px), 22px);
+    font-size: var(--ant-font-size-heading-4);
     letter-spacing: clamp(2.5px, calc(1vw - 4.7px), 5px);
   }
 
   .cards-mobile-bank-card .bank-card-no .bank-card-no-full {
-    font-size: 15px;
+    font-size: var(--ant-font-size);
     letter-spacing: 2px;
   }
 }
@@ -717,7 +729,7 @@
     transition: none;
   }
 }
-.cards-edit-section-title { margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border); font-size: 15px; line-height: 1.5; }
+.cards-edit-section-title { margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border); font-size: var(--ant-font-size-lg); line-height: 1.5; }
 
 /* 卡片颜色选择器：自动/随机工具行 + 8 列渐变色块网格 */
 .cards-palette-picker {
@@ -733,7 +745,7 @@
 }
 
 .cards-palette-name {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   color: var(--text-secondary, rgba(0, 0, 0, 0.45));
 }
 
@@ -771,7 +783,7 @@
 }
 
 .cards-offset-calc-hint {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   line-height: 1.5;
   color: var(--text-secondary, rgba(0, 0, 0, 0.45));
 }
@@ -784,7 +796,7 @@
 }
 
 .cards-offset-calc-row > span {
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   white-space: nowrap;
 }
 
@@ -797,7 +809,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: var(--ant-font-size-sm);
   line-height: 1.5;
 }
 
@@ -806,5 +818,5 @@
 }
 
 .cards-palette-grid.ant-radio-group { display: grid; }
-.cards-palette-dot.ant-radio-button-wrapper { width: 22px; height: 22px; padding: 0; line-height: 20px; border: 0; border-radius: 50%; }
+.cards-palette-dot.ant-radio-button-wrapper { width: 22px; height: 22px; padding: 0; line-height: var(--ant-line-height); border: 0; border-radius: 50%; }
 .cards-palette-dot.ant-radio-button-wrapper::before { display: none; }

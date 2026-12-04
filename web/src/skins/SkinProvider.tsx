@@ -7,6 +7,8 @@ import { SkinAssetsContext } from './SkinAssets';
 import modern from '../../../server/skins/modern/1.0.0/skin.json';
 import { prepareSkin, setSkinVariables, skinTheme } from './runtime';
 import type { ColorMode, SkinDescriptor, SkinManifest, SkinVariant } from './types';
+import TypographyScope from './TypographyScope';
+import { FONT_SIZE_STORAGE_KEY, parseFontSizePreferences, type FontSizePreferences, type FontSizePreset, type TypographyDevice } from './typography';
 
 const fallback: SkinDescriptor = { manifest: modern as SkinManifest, builtin: true, hash: 'builtin-modern', baseUrl: '/api/skins/assets/modern/1.0.0/' };
 const MODE_KEY = 'appearance.mode';
@@ -33,6 +35,7 @@ function initialMode(): ColorMode { try { const mode = localStorage.getItem(MODE
 
 interface SkinContextValue {
   skin: SkinDescriptor; variant: SkinVariant; mode: ColorMode; busy: boolean; error: string;
+  fontSizes: FontSizePreferences; setFontSize: (device: TypographyDevice, preset: FontSizePreset) => void;
   setMode: (mode: ColorMode) => void; apply: (skin: SkinDescriptor) => Promise<void>; refresh: () => Promise<void>;
 }
 const SkinContext = createContext<SkinContextValue | null>(null);
@@ -41,6 +44,10 @@ export function useSkin() { const value = useContext(SkinContext); if (!value) t
 export default function SkinProvider({ children }: { children: ReactNode }) {
   const [skin, setSkin] = useState<SkinDescriptor>(initialSkin);
   const [mode, updateMode] = useState<ColorMode>(initialMode);
+  const [fontSizes, updateFontSizes] = useState(() => {
+    try { return parseFontSizePreferences(localStorage.getItem(FONT_SIZE_STORAGE_KEY)); }
+    catch { return parseFontSizePreferences(null); }
+  });
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const [mobile, setMobile] = useState(() => matchMedia('(width < 1024px)').matches);
   const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -53,6 +60,22 @@ export default function SkinProvider({ children }: { children: ReactNode }) {
   const applying = useRef(false);
   const initialized = useRef(false);
   const tokens = skin.manifest.variants[variant].tokens;
+  const fontSizePreset = fontSizes[variant.startsWith('mobile') ? 'mobile' : 'desktop'];
+
+  useEffect(() => {
+    try { localStorage.setItem(FONT_SIZE_STORAGE_KEY, JSON.stringify(fontSizes)); }
+    catch { /* 浏览器禁用存储时，当前会话仍能调整字号。 */ }
+  }, [fontSizes]);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === FONT_SIZE_STORAGE_KEY || event.key === null) updateFontSizes(parseFontSizePreferences(event.newValue));
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+  const setFontSize = useCallback((device: TypographyDevice, preset: FontSizePreset) => {
+    updateFontSizes(previous => ({ ...previous, [device]: preset }));
+  }, []);
 
   useLayoutEffect(() => { setSkinVariables(document.documentElement, tokens); }, [tokens]);
   useEffect(() => {
@@ -120,8 +143,8 @@ export default function SkinProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
   const setMode = (value: ColorMode) => { updateMode(value); try { localStorage.setItem(MODE_KEY, value); } catch { /* 当前会话保持偏好。 */ } };
 
-  return <SkinContext.Provider value={{ skin, variant, mode, busy, error, setMode, apply, refresh }}>
-    <SkinAssetsContext.Provider value={{ skin, variant }}><ConfigProvider button={{ autoInsertSpace: false }} locale={zhCN} theme={skinTheme(tokens, variant.endsWith('dark'), reducedMotion)}><AntApp>{children}</AntApp></ConfigProvider></SkinAssetsContext.Provider>
+  return <SkinContext.Provider value={{ skin, variant, mode, busy, error, fontSizes, setFontSize, setMode, apply, refresh }}>
+    <SkinAssetsContext.Provider value={{ skin, variant }}><ConfigProvider button={{ autoInsertSpace: false }} locale={zhCN} theme={skinTheme(tokens, variant.endsWith('dark'), reducedMotion, fontSizePreset)}><TypographyScope /><AntApp>{children}</AntApp></ConfigProvider></SkinAssetsContext.Provider>
   </SkinContext.Provider>;
 }
 

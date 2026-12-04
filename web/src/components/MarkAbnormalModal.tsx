@@ -311,14 +311,14 @@ export default function MarkAbnormalModal({
           return (
             <Radio.Button key={item} value={item} disabled={saving}>
               <span className="desktop-status-action-title">
-                <Typography.Text strong={choice === item} style={{ fontSize: 15 }}>
+                <Typography.Text strong={choice === item} style={{ fontSize: 'var(--ant-font-size)' }}>
                   {copy.title}
                 </Typography.Text>
                 <Tag color={item === 'active' ? 'green' : item === 'frozen' ? 'orange' : 'red'}>
                   {copy.reversibility}
                 </Tag>
               </span>
-              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0, marginTop: 6 }}>
+              <Typography.Paragraph type="secondary" style={{ fontSize: 'var(--ant-font-size-sm)', marginBottom: 0, marginTop: 6 }}>
                 {copy.shortDescription}
               </Typography.Paragraph>
             </Radio.Button>
@@ -326,7 +326,7 @@ export default function MarkAbnormalModal({
         })}
       </Radio.Group>
       {choice && (
-        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 12 }}>
+        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 'var(--ant-font-size-sm)' }}>
           {actionCopy(choice, currentStatus).confirmation}
         </Typography.Text>
       )}

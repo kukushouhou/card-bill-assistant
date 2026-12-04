@@ -1,5 +1,5 @@
 .setting-switch.ant-switch,
-.setting-switch.ant-switch:hover:not(.ant-switch-disabled) { position: relative; width: 52px; min-width: 52px; height: 44px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; box-shadow: none; line-height: 44px; vertical-align: middle; }
+.setting-switch.ant-switch:hover:not(.ant-switch-disabled) { position: relative; width: 52px; min-width: 52px; height: 44px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; box-shadow: none; line-height: var(--ant-line-height); vertical-align: middle; }
 .setting-switch.ant-switch::before { content: ''; position: absolute; inset-inline-start: 3px; top: 9px; width: 46px; height: 26px; border-radius: 13px; background: color-mix(in srgb, var(--text-secondary) 70%, var(--surface)); transition: background .16s ease; }
 .setting-switch.ant-switch.ant-switch-checked::before { background: var(--primary); }
 .setting-switch.ant-switch .ant-switch-handle { z-index: 1; top: 12px; inset-inline-start: 6px; width: 20px; height: 20px; }

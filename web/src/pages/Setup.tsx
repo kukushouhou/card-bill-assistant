@@ -266,7 +266,7 @@ export default function Setup({ onDone }: { onDone: () => void }) {
               showIcon
               title="卡片信息仅你可见"
               description={
-                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
+                <Typography.Text type="secondary" style={{ fontSize: 'var(--ant-font-size-sm)', display: 'block' }}>
                   PIN 用于保护完整卡号、有效期和 CVV。忘记 PIN 后无法恢复这些信息；重置 PIN 会清空已保存的敏感信息。
                   <br />
                   暂不设置也可以完成安装，之后在系统设置中补设。

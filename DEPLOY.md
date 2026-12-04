@@ -2,14 +2,14 @@
 
 如果希望由 AI 根据 NAS/服务器环境生成具体方案，请使用 [AI_DEPLOYMENT_PROMPT.md](./AI_DEPLOYMENT_PROMPT.md)。
 
-当前发布版本为 `v0.9.1`，官方多架构镜像为 `ghcr.io/kukushouhou/card-bill-assistant:0.9.1`，支持 `linux/amd64` 与 `linux/arm64`。生产环境建议固定 `APP_VERSION`，不要长期跟随 `latest`。
+当前发布版本为 `v0.9.2`，官方多架构镜像为 `ghcr.io/kukushouhou/card-bill-assistant:0.9.2`，支持 `linux/amd64` 与 `linux/arm64`。生产环境建议固定 `APP_VERSION`，不要长期跟随 `latest`。
 
 ## 1. 官方镜像部署
 
 先获取与镜像版本一致的部署文件：
 
 ```bash
-git clone --branch v0.9.1 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
+git clone --branch v0.9.2 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
 cd card-bill-assistant
 ```
 
@@ -40,6 +40,10 @@ docker compose -f docker-compose.external.yml up -d
 
 不要在终端记录、Issue 或对话中粘贴完整连接串。MySQL 密码含特殊字符时必须进行 URL 编码。
 
+MySQL 升级或重启后，应用会自动取得已配置数据库的认证公钥以完成完整认证，原连接串无需新增参数。已有 TLS 与证书校验照常生效；公钥获取仅用于密码交换，不会把非 TLS 连接变成加密数据通道，也不会额外校验服务端身份。跨不可信网络应配置 TLS。若部署方明确禁止动态获取公钥，可在连接串中设置 `allowPublicKeyRetrieval=false`。数据库连接或安装状态查询失败不会被当成未安装，不要因此重新安装或清理原数据库。
+
+认证回归使用独立 MySQL 实例：设置 `DB_AUTH_TEST_URL` 后，在 `server` 运行 `npm run test:db-auth`。测试先确认旧策略在冷认证时拒绝，再验证默认策略成功，并确认不可信 TLS 证书仍被拒绝。CI 会重启自己的临时数据库后再次运行，避免认证缓存掩盖问题；不要对正在使用的业务数据库执行这组冷认证测试。
+
 ## 2. Docker 源码构建
 
 仅在需要审阅或修改源码时叠加构建覆盖文件：
@@ -61,7 +65,7 @@ docker compose -f docker-compose.external.yml -f docker-compose.build.yml up -d 
 环境要求：Node.js 24、MySQL 8，以及可长期守护 Node.js 进程的系统服务。
 
 ```bash
-git clone --branch v0.9.1 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
+git clone --branch v0.9.2 --depth 1 https://github.com/kukushouhou/card-bill-assistant.git
 cd card-bill-assistant
 
 cd web

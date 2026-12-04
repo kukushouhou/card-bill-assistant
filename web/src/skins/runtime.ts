@@ -1,7 +1,9 @@
 import { theme, type ThemeConfig } from 'antd';
 import type { SkinDescriptor, SkinTokens, SkinVariant } from './types';
+import { fontSizeForPreset, type FontSizePreset } from './typography';
 
-export function skinTheme(tokens: SkinTokens, dark: boolean, reducedMotion = false): ThemeConfig {
+export function skinTheme(tokens: SkinTokens, dark: boolean, reducedMotion = false, preset: FontSizePreset = 'standard'): ThemeConfig {
+  const fontSize = fontSizeForPreset(tokens.fontSize, preset);
   return {
     algorithm: (seed, map) => ({
       ...(dark ? theme.darkAlgorithm : theme.defaultAlgorithm)(seed, map),
@@ -18,8 +20,8 @@ export function skinTheme(tokens: SkinTokens, dark: boolean, reducedMotion = fal
       colorTextLightSolid: dark ? tokens.background : '#ffffff',
       colorBorder: tokens.border, colorBorderSecondary: tokens.border,
       colorError: tokens.danger, colorSuccess: tokens.success, colorWarning: tokens.warning,
-      fontFamily: tokens.fontFamily, fontSize: tokens.fontSize, borderRadius: tokens.radius,
-      borderRadiusLG: tokens.radius + 4, controlHeight: tokens.controlHeight, ...(reducedMotion ? { motion: false } : {}),
+      fontFamily: tokens.fontFamily, fontSize, borderRadius: tokens.radius,
+      borderRadiusLG: tokens.radius + 4, controlHeight: Math.ceil(tokens.controlHeight + (fontSize - tokens.fontSize) * 2), ...(reducedMotion ? { motion: false } : {}),
     },
     components: { Button: { primaryColor: dark ? tokens.background : '#ffffff' }, Menu: { itemSelectedColor: dark ? tokens.text : tokens.primary, itemSelectedBg: tokens.primarySoft } },
   };
@@ -31,7 +33,6 @@ export function setSkinVariables(root: HTMLElement, tokens: SkinTokens) {
     surface: tokens.surface, elevated: tokens.elevated, text: tokens.text, 'text-secondary': tokens.textSecondary,
     border: tokens.border, danger: tokens.danger, success: tokens.success, warning: tokens.warning,
     'radius': tokens.radius + 'px', 'radius-lg': tokens.radius + 4 + 'px',
-    'font-family': tokens.fontFamily, 'font-size': tokens.fontSize + 'px',
     'surface-hover': tokens.primarySoft,
     'ant-color-primary': tokens.primary, 'ant-color-primary-bg': tokens.primarySoft,
     'ant-color-text': tokens.text, 'ant-color-text-secondary': tokens.textSecondary,
@@ -43,7 +44,6 @@ export function setSkinVariables(root: HTMLElement, tokens: SkinTokens) {
     'adm-color-border': tokens.border, 'adm-color-background': tokens.surface,
     'adm-color-box': tokens.background, 'adm-color-fill-content': tokens.background,
     'adm-color-danger': tokens.danger, 'adm-color-success': tokens.success,
-    'adm-font-family': tokens.fontFamily, 'adm-font-size-main': tokens.fontSize + 'px',
   };
   Object.entries(values).forEach(([key, value]) => root.style.setProperty('--' + key, value));
 }

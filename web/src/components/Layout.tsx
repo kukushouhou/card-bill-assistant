@@ -1,5 +1,6 @@
 import { NavigationGuard } from '../lib/draftGuard';
 import { ColorModeSwitch, SkinDecorations } from '../skins/SkinProvider';
+import { FontSizeControl } from '../skins/FontSizeSettings';
 import { useSourceReturn } from '../lib/billNavigation';
 import { BillDetailsProvider } from './BillDetailsProvider';
 import { useSourceScroll } from '../lib/useSourceScroll';
@@ -722,6 +723,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
                   <div className="mobile-more-appearance">
                     <ColorModeSwitch />
                   </div>
+                  <FontSizeControl device="mobile" />
                 </div>
 
                 <div className="mobile-more-menu-card">

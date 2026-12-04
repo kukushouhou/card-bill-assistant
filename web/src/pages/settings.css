@@ -7,6 +7,7 @@
   align-items: stretch;
 }
 
+.settings-grid-font-size,
 .settings-grid-skins,
 .settings-grid-notifications,
 .settings-grid-overdue {
@@ -72,8 +73,8 @@
 .settings-channel-section .ant-alert { padding: 14px; }
 .settings-delivery-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 16px; margin-top: 20px; border-top: 1px solid var(--border); }
 .settings-delivery-copy { display: grid; gap: 4px; }
-.settings-delivery-copy strong { font-size: 14px; font-weight: 500; line-height: 1.5; }
-.settings-delivery-copy > span { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.settings-delivery-copy strong { font-size: var(--ant-font-size); font-weight: 500; line-height: 1.5; }
+.settings-delivery-copy > span { font-size: var(--ant-font-size); line-height: 1.5; color: var(--text-secondary); }
 .settings-connection-section .ant-form-item:last-child, .settings-connection-section .notification-advanced-collapse:last-child { margin-bottom: 0; }
 
 .settings-card-title {
@@ -167,7 +168,7 @@
 @media (width < 1024px) {
   .settings-notification-form { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings-provider-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .settings-provider-options .ant-radio-button-wrapper { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; height: auto; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; line-height: 1.5; white-space: normal; text-align: center; }
+  .settings-provider-options .ant-radio-button-wrapper { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--ant-control-height); height: auto; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); font-size: var(--ant-font-size); line-height: 1.5; white-space: normal; text-align: center; }
   .settings-provider-options .ant-radio-button-wrapper::before { display: none; }
   .settings-provider-options .ant-radio-button-wrapper-checked { border-color: var(--primary); }
   .settings-form-actions {
@@ -229,19 +230,19 @@
 
 .settings-about { grid-column: 1 / -1; min-width: 0; }
 .settings-about-intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 20px; }
-.settings-about-brand h3 { margin: 0 0 6px; font-family: var(--font-family); font-size: 18px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.settings-about-brand h3 { margin: 0 0 6px; font-family: var(--font-family); font-size: var(--ant-font-size-lg); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .settings-about .settings-about-tagline { margin: 0; color: var(--text-secondary); }
-.settings-about .settings-about-version { font-size: 12px; font-weight: 400; }
+.settings-about .settings-about-version { font-size: var(--ant-font-size-sm); font-weight: 400; }
 .settings-about-actions { display: grid; gap: 8px; min-width: 144px; }
-.settings-about-notes { display: grid; gap: 8px; margin-top: 20px; color: var(--text-secondary); font-size: 13px; line-height: 1.7; }
+.settings-about-notes { display: grid; gap: 8px; margin-top: 20px; color: var(--text-secondary); font-size: var(--ant-font-size); line-height: 1.7; }
 .settings-about-notes p { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: baseline; gap: 8px; margin: 0; }
 .settings-about-notice { color: var(--warning); }
 .settings-about-security { color: var(--success); }
-.settings-about-footer { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 32px; font-size: 12px; line-height: 1.8; color: var(--text-secondary); }
+.settings-about-footer { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 32px; font-size: var(--ant-font-size-sm); line-height: 1.8; color: var(--text-secondary); }
 @media (width < 1024px) {
   .settings-about-intro { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .settings-about-brand h3 { margin-bottom: 4px; font-size: 17px; }
-  .settings-about .settings-about-tagline { font-size: 13px; }
+  .settings-about-brand h3 { margin-bottom: 4px; font-size: var(--ant-font-size-lg); }
+  .settings-about .settings-about-tagline { font-size: var(--ant-font-size); }
   .settings-about-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; width: 100%; }
   .settings-about-actions .ant-btn { min-width: 0; padding-inline: 8px; }
   .settings-about-notes { gap: 6px; margin-top: 16px; }

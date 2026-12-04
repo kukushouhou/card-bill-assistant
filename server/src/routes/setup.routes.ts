@@ -14,6 +14,7 @@ import { APPLIED_SKIN_KEY, BUILTIN_IDS, DEFAULT_SKIN } from '../modules/skins/ma
 import { skins } from '../modules/skins/service';
 import { SESSION_VERSION_KEY } from '../modules/auth/session';
 import { DEFAULT_OVERDUE_BASIS, OVERDUE_BASIS_KEY } from '../modules/bills/paid';
+import { getInstalledAt } from '../lib/installation';
 
 /**
  * 安装向导路由（免认证）：
@@ -26,27 +27,11 @@ import { DEFAULT_OVERDUE_BASIS, OVERDUE_BASIS_KEY } from '../modules/bills/paid'
 const router = Router();
 const INSTALLED_AT_KEY = 'installedAt';
 
-async function getInstalledAt(): Promise<string | null> {
-  const row = await prisma.appSetting.findUnique({ where: { key: INSTALLED_AT_KEY } });
-  return row?.value ?? null;
-}
-
 router.get(
   '/status',
   asyncHandler(async (_req, res) => {
-    let dbOk = true;
-    try {
-      await prisma.$queryRaw`SELECT 1`;
-    } catch {
-      dbOk = false;
-    }
-    let installed = false;
-    let installedAt: string | null = null;
-    if (dbOk) {
-      installedAt = await getInstalledAt();
-      installed = !!installedAt;
-    }
-    res.json({ installed, dbOk, installedAt, notificationProviders: listNotificationProviderDefinitions() });
+    const installedAt = await getInstalledAt();
+    res.json({ installed: !!installedAt, dbOk: true, installedAt, notificationProviders: listNotificationProviderDefinitions() });
   }),
 );
 

@@ -13,6 +13,9 @@ import { overdueText } from '../lib/overdue';
 import { paymentTarget, useBillNavigation } from '../lib/billNavigation';
 import { useResource } from '../lib/useResource';
 import { useViewState } from '../lib/viewState';
+import { useDataChanged } from '../lib/dataChanged';
+import { paymentKey, usePaymentOperations, type PaymentRefresh } from '../lib/paymentOperations';
+import PaymentAction from './PaymentAction';
 import MarkPaidModal, { type MarkPaidTarget } from './MarkPaidModal';
 import MarkAbnormalModal, { type MarkAbnormalTarget } from './MarkAbnormalModal';
 import BusinessFlow from './BusinessFlow';
@@ -85,10 +88,11 @@ function Notices({ item }: { item: AgendaItem }) {
 }
 
 /** 两端各自排版，共用身份、金额和单笔操作。 */
-export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChanged: () => void }) {
+export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChanged: PaymentRefresh }) {
   const { isMobile } = useResponsive();
   const compactDesktop = !Grid.useBreakpoint().xl;
   const { message } = App.useApp();
+  const payments = usePaymentOperations();
   const openBill = useBillNavigation(onChanged);
   const [paid, setPaid] = useState<MarkPaidTarget | null>(null);
   const [abnormal, setAbnormal] = useState<MarkAbnormalTarget | null>(null);
@@ -112,7 +116,11 @@ export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChange
   const navigationCell = (item: AgendaItem) => ({ className: canOpen(item) ? 'agenda-navigable-cell' : undefined });
   const dueNotices = new Map<string, BillDueNotice | null>(items.map(item => [item.key, item.completed ? null : item.bill
     ? billDueNotice(item.bill) : item.daysOverdue != null ? { tone: 'overdue', label: overdueText(item.daysOverdue) } : null]));
-  const dueClass = (item: AgendaItem) => dueNotices.get(item.key) ? 'agenda-row-due-' + dueNotices.get(item.key)!.tone : '';
+  const marking = (item: AgendaItem) => !!item.bill && payments.get(paymentKey(paymentTarget(item.bill)))?.status === 'pending';
+  const dueClass = (item: AgendaItem) => [
+    dueNotices.get(item.key) ? 'agenda-row-due-' + dueNotices.get(item.key)!.tone : '',
+    marking(item) ? 'payment-operation-pending' : '',
+  ].filter(Boolean).join(' ');
   const openStatus = (item: AgendaItem) => void execute(item.key, async () => {
     const cards = await api.get<CardRow[]>('/api/cards'); const card = cards.find(c => c.id === item.bill!.cardId);
     if (!card) throw new Error('卡片不存在，请刷新');
@@ -120,7 +128,7 @@ export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChange
   });
   const actions = (item: AgendaItem) => <Space className="agenda-record-actions" size={isMobile ? 8 : 4} wrap onClick={event => event.stopPropagation()}>
     {canOpen(item) && <Button className="agenda-details-action" size={isMobile ? 'middle' : 'small'} onClick={() => openDetails(item)}>明细</Button>}
-    {item.bill && <Button size={isMobile ? 'middle' : 'small'} type={isMobile && !item.completed ? 'primary' : 'default'} onClick={() => setPaid(paymentTarget(item.bill!))}>{item.completed ? '调整还款' : '还款'}</Button>}
+    {item.bill && <PaymentAction target={paymentTarget(item.bill)} size={isMobile ? 'middle' : 'small'} type={isMobile && !item.completed ? 'primary' : 'default'} onClick={() => setPaid(paymentTarget(item.bill!))}>{item.completed ? '调整还款' : '还款'}</PaymentAction>}
     {item.action === 'complete' && item.occurrenceId != null && <Button size={isMobile ? 'middle' : 'small'} type={isMobile ? 'primary' : 'default'} loading={busy === item.key} onClick={() => void execute(item.key, async () => { await api.post('/api/reminders/occurrences/' + item.occurrenceId + '/complete'); message.success('已完成'); onChanged(); })}>完成</Button>}
     {item.bill?.recordType === 'card' && (isMobile ? <Button type="text" onClick={() => setMoreItem(item)}>更多</Button> : <Dropdown trigger={['click']} menu={{ items: [
       { key: 'status', label: '标记异常', onClick: () => openStatus(item) },
@@ -128,14 +136,14 @@ export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChange
     ] }}><Button className="agenda-more-button" size="small" type="text" aria-label="更多" title="更多" icon={<MoreOutlined />} loading={busy === item.key} /></Dropdown>)}
   </Space>;
   return <>
-    {isMobile ? <div className="agenda-mobile-list">{items.map(item => <article key={item.key} data-row-key={item.key} className={'agenda-mobile-row ' + dueClass(item)} data-skin-slot="list-row">
+    {isMobile ? <div className="agenda-mobile-list">{items.map(item => <article key={item.key} data-row-key={item.key} className={'agenda-mobile-row ' + dueClass(item)} data-skin-slot="list-row" aria-busy={marking(item)}>
       <button type="button" className="agenda-row-body" disabled={!canOpen(item)} onClick={() => openDetails(item)} aria-label={canOpen(item) ? detailLabel(item) : undefined}>
         <div className="agenda-mobile-top"><Identity item={item} /><span className="agenda-mobile-period">{displayPeriod(item.period)}{canOpen(item) && <RightOutlined aria-hidden="true" />}</span></div>
         <div className="agenda-mobile-main"><div className="agenda-mobile-amount"><BillAmount item={item} />{item.bill && <BillAnnualFeeTag amount={item.bill.annualFeeAmount} currency={item.bill.currency} />}</div><div className="agenda-status-cell"><DueNotice notice={dueNotices.get(item.key) ?? null} /><Status item={item} /></div></div>
         <Dates item={item} /><Notices item={item} />
       </button>
       {(canOpen(item) || item.bill || item.action === 'complete') && <div className="agenda-row-actions">{actions(item)}</div>}
-    </article>)}</div> : <Table<AgendaItem> className={'agenda-table' + (compactDesktop ? ' agenda-table-compact' : '')} rowKey="key" rowClassName={dueClass} pagination={false} dataSource={items} size="middle" tableLayout="fixed" scroll={{ x: compactDesktop ? 740 : 860 }} columns={[
+    </article>)}</div> : <Table<AgendaItem> className={'agenda-table' + (compactDesktop ? ' agenda-table-compact' : '')} rowKey="key" rowClassName={dueClass} onRow={item => ({ 'aria-busy': marking(item) })} pagination={false} dataSource={items} size="middle" tableLayout="fixed" scroll={{ x: compactDesktop ? 740 : 860 }} columns={[
       { title: '账单 / 提醒', key: 'identity', width: 170, onCell: navigationCell, render: (_, item) => {
         const identity = <div className="agenda-record-identity"><span className="agenda-record-mark" aria-hidden="true">{item.bill?.recordType === 'card' ? <CreditCardOutlined /> : item.bill ? <FileTextOutlined /> : <BellOutlined />}</span><div className="agenda-record-description"><Identity item={item} /><Notices item={item} /></div></div>;
         return canOpen(item) ? <button type="button" className="agenda-cell-link" aria-label={detailLabel(item)} onClick={() => openDetails(item)}>{identity}</button> : identity;
@@ -164,18 +172,22 @@ export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChange
 }
 
 /** 每个账期拥有自己的分页，不用第一页代替完整汇总。 */
-export function AgendaPage({ query, revision = 0, onChanged, initialPage = 1, controls }: { query: string; revision?: number; onChanged?: () => void; initialPage?: number; controls?: ReactNode }) {
+export function AgendaPage({ query, revision = 0, onChanged, initialPage = 1, controls }: { query: string; revision?: number; onChanged?: PaymentRefresh; initialPage?: number; controls?: ReactNode }) {
   const [page, setPage] = useViewState('agenda-page:' + query, initialPage);
   const params = new URLSearchParams(query); params.set('page', String(page));
   // 分页由同一清单控制，不追加同一范围的重复内容。
   return <PagedAgenda query={params.toString()} revision={revision} onChanged={onChanged} onPage={setPage} controls={controls} />;
 }
 
-function PagedAgenda({ query, revision, onChanged, onPage, controls }: { query: string; revision: number; onChanged?: () => void; onPage: (page: number) => void; controls?: ReactNode }) {
+function PagedAgenda({ query, revision, onChanged, onPage, controls }: { query: string; revision: number; onChanged?: PaymentRefresh; onPage: (page: number) => void; controls?: ReactNode }) {
   const { data, error, loading, refresh } = useResource<AgendaResult>('/api/agenda?' + query, revision);
+  useDataChanged(reason => reason === 'payment' ? refresh() : undefined);
   const [expanded, setExpanded] = useViewState<string[]>('agenda-open:' + query.replace(/&?page=\d+/, ''), []);
   useEffect(() => { if (data && data.page > Math.max(1, Math.ceil(data.total / data.pageSize))) onPage(Math.max(1, Math.ceil(data.total / data.pageSize))); }, [data, onPage]);
-  const changed = () => { void refresh(); onChanged?.(); };
+  const changed = async () => {
+    const results = await Promise.all([refresh(), onChanged?.()]);
+    return results.every(result => result !== false);
+  };
   return <div className="agenda-list" aria-busy={loading}>
     {error && <Alert type="error" title={data ? '刷新失败，仍显示上次内容' : '暂时无法加载'} description={error} action={<Button onClick={() => void refresh()}>重试</Button>} />}
     {!data && loading && <Skeleton active paragraph={{ rows: 4 }} />}

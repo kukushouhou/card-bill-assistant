@@ -1,10 +1,9 @@
 import { memo, useContext, useMemo } from 'react';
 import { SkinAssetsContext } from '../skins/SkinAssets';
 import { displayPeriod } from '../lib/displayDate';
-import { Empty } from 'antd';
+import { Empty, theme } from 'antd';
 import { Line } from '@ant-design/plots';
 import type { TrendItem } from '../api/types';
-import { useResponsive } from '../responsive';
 import { formatMoney } from '../lib/money';
 
 /**
@@ -22,18 +21,18 @@ const TrendChart = memo(function TrendChart({
   currency?: string;
   height?: number;
 }) {
-  const { isMobile } = useResponsive();
+  const { token } = theme.useToken();
   const appearance = useContext(SkinAssetsContext);
   const variant = appearance?.variant;
   const visual = variant ? appearance?.skin.manifest.variants[variant].tokens : undefined;
   const lineWidth = visual?.chart?.lineWidth ?? 1.5;
   const pointSize = visual?.chart?.pointSize ?? 3;
   const gridWidth = visual?.chart?.gridWidth ?? 1;
-  const axisFontSize = visual?.chart?.axisFontSize ?? 12;
+  const axisFontSize = token.fontSizeSM;
   const color = visual?.chartColors[0] ?? '#275da8';
   const chartColors = visual?.chartColors;
   const textSecondary = visual?.textSecondary;
-  const fontFamily = visual?.fontFamily;
+  const fontFamily = token.fontFamily;
   const borderColor = visual?.border;
 
   const data = useMemo(
@@ -50,7 +49,7 @@ const TrendChart = memo(function TrendChart({
     () => ({
       x: {
         title: false as const,
-        labelFontSize: Math.max(11, axisFontSize - (isMobile ? 1 : 0)),
+        labelFontSize: axisFontSize,
         labelAutoRotate: false,
         labelAutoHide: true,
         labelFormatter: (v: string) => displayPeriod(v),
@@ -70,7 +69,7 @@ const TrendChart = memo(function TrendChart({
           t >= 10000 ? `${(t / 10000).toFixed(t % 10000 === 0 ? 0 : 1)}万` : String(t),
       },
     }),
-    [axisFontSize, isMobile, textSecondary, fontFamily, borderColor, gridWidth],
+    [axisFontSize, textSecondary, fontFamily, borderColor, gridWidth],
   );
   const tooltip = useMemo(
     () => ({

@@ -4,7 +4,7 @@ export interface SkinTokens {
   primary: string; primarySoft: string; background: string; surface: string; elevated: string;
   text: string; textSecondary: string; border: string; danger: string; success: string; warning: string;
   fontFamily: string; fontSize: number; radius: number; controlHeight: number; chartColors: string[];
-  chart?: { lineWidth: number; pointSize: number; gridWidth: number; axisFontSize: number };
+  chart?: { lineWidth: number; pointSize: number; gridWidth: number; axisFontSize?: number };
 }
 export interface SkinVariantDefinition { styles: string[]; tokens: SkinTokens; icons: Record<string, string>; decorations: Partial<Record<'background' | 'header' | 'sidebar' | 'content' | 'footer', string>> }
 export interface SkinManifest {

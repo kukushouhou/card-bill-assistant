@@ -1,0 +1,6 @@
+.payment-action { display: inline-flex; flex-direction: column; align-items: flex-end; gap: var(--ant-margin-xxs); }
+.payment-action .ant-btn-loading { color: var(--primary); }
+.payment-feedback-error { color: var(--danger, var(--ant-color-error)); font-size: var(--ant-font-size-sm); line-height: var(--ant-line-height); }
+.home-ledger .payment-operation-pending,
+.agenda-mobile-row.payment-operation-pending,
+.agenda-table .ant-table-tbody > tr.payment-operation-pending > td { background: var(--primary-soft); }

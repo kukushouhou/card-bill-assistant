@@ -9,6 +9,7 @@ import { apiSecurity, securityHeaders } from './routes/security.middleware';
 import { config } from './config';
 import { ApiError, formatValidationIssues } from './lib/errors';
 import { prisma } from './lib/prisma';
+import { getInstalledAt } from './lib/installation';
 import { recomputePrimary } from './lib/card-groups';
 import { startScheduler, stopScheduler } from './jobs/scheduler';
 import { runOccurrenceJob } from './jobs/occurrence-job';
@@ -118,10 +119,7 @@ async function main(): Promise<void> {
   });
 
   // 初始化：打印安装状态（未安装时由前端安装向导引导完成）
-  const installedAt = await prisma.appSetting
-    .findUnique({ where: { key: 'installedAt' } })
-    .then((r) => r?.value ?? null)
-    .catch(() => null);
+  const installedAt = await getInstalledAt();
   let upgrade = await initializeUpgradeState(!!installedAt);
   if (installedAt && !isUpgradeBusinessBlocked()) {
     console.log(`[setup] 系统已安装（${installedAt}）`);
@@ -146,8 +144,9 @@ async function main(): Promise<void> {
 }
 
 main()
-  .catch((err) => {
+  .catch(async (err) => {
     console.error('[server] 启动失败:', err);
+    await prisma.$disconnect().catch(() => undefined);
     process.exitCode = 1;
   })
   .finally(() => {

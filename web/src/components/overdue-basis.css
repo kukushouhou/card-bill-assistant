@@ -12,6 +12,6 @@
 }
 
 .overdue-basis-description {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   white-space: normal;
 }

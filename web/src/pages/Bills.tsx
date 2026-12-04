@@ -30,7 +30,8 @@ export default function Bills() {
   const [revision, setRevision] = useState(0);
   const [cardsRevision, setCardsRevision] = useState(0);
   // 升级迁移等全局流程改写业务数据后，账单清单与筛选用卡片列表全部重新加载。
-  useDataChanged(() => {
+  useDataChanged((reason) => {
+    if (reason === 'payment') return;
     setRevision(current => current + 1);
     setCardsRevision(current => current + 1);
   });

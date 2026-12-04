@@ -5,6 +5,17 @@ import { parseMysqlUrl } from '../src/lib/database-url';
 afterEach(() => vi.restoreAllMocks());
 const url = 'mysql://synthetic:encoded%40password@db.example.test:3306/test_db';
 describe('数据库连接的 TLS 配置', () => {
+  it('默认支持 MySQL 冷认证取公钥，已有部署无需新增参数；显式禁用不被覆盖', () => {
+    expect(parseMysqlUrl(url).allowPublicKeyRetrieval).toBe(true);
+    expect(parseMysqlUrl(url + '?allowPublicKeyRetrieval=true').allowPublicKeyRetrieval).toBe(true);
+    expect(parseMysqlUrl(url + '?allowPublicKeyRetrieval=false').allowPublicKeyRetrieval).toBe(false);
+    expect(() => parseMysqlUrl(url + '?allowPublicKeyRetrieval=maybe')).toThrow('allowPublicKeyRetrieval');
+  });
+  it('公钥获取不会替换或关闭已有 TLS 证书校验', () => {
+    const options = parseMysqlUrl(url + '?ssl=true&allowPublicKeyRetrieval=true');
+    expect(options.ssl).toEqual({ rejectUnauthorized: true });
+    expect(options.allowPublicKeyRetrieval).toBe(true);
+  });
   it('保留现有无 TLS 连接，解码密码并读取连接池大小', () => {
     expect(parseMysqlUrl(url)).toMatchObject({ host: 'db.example.test', port: 3306, password: 'encoded@password', database: 'test_db', connectionLimit: 10 });
     expect(parseMysqlUrl(url)).not.toHaveProperty('ssl');

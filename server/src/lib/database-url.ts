@@ -5,13 +5,16 @@ import type { ConnectionOptions } from 'node:tls';
 
 const schemaDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../prisma');
 
-/** 将已配置的 TLS 选项传递给驱动，避免连接串要求加密但运行时静默使用明文。 */
+/** 统一完整认证与 TLS 配置；信任既有目标地址，不绕过已配置的证书校验。 */
 export function parseMysqlUrl(url: string) {
   let parsed: URL;
   try { parsed = new URL(url); } catch { throw new Error('DATABASE_URL 格式非法'); }
   const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
   if (parsed.protocol !== 'mysql:' || !parsed.hostname || !database) throw new Error('DATABASE_URL 格式非法，应使用 mysql:// 连接串');
   const params = parsed.searchParams;
+  // MySQL 重启后认证缓存为空，非 TLS 连接需要取公钥完成密码交换；显式禁用仍被尊重。
+  const publicKeyRetrieval = params.get('allowPublicKeyRetrieval') ?? 'true';
+  if (!['true', 'false'].includes(publicKeyRetrieval)) throw new Error('DATABASE_URL 的 allowPublicKeyRetrieval 必须为 true 或 false');
   const sslFlag = params.get('ssl');
   const accept = params.get('sslaccept');
   if (sslFlag !== null && !['true', 'false'].includes(sslFlag)) throw new Error('DATABASE_URL 的 ssl 必须为 true 或 false');
@@ -44,6 +47,7 @@ export function parseMysqlUrl(url: string) {
     password: decodeURIComponent(parsed.password),
     database,
     connectionLimit,
+    allowPublicKeyRetrieval: publicKeyRetrieval === 'true',
     ...(ssl ? { ssl } : {}),
   };
 }

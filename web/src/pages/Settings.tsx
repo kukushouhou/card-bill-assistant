@@ -1,6 +1,7 @@
 import AboutSystemCard from '../components/AboutSystemCard';
 import { useDraftGuard } from '../lib/draftGuard';
 import SkinManager from '../skins/SkinManager';
+import FontSizeSettings from '../skins/FontSizeSettings';
 import NotificationChannelsCard from '../components/NotificationChannelsCard';
 import NotificationChannelEditor, { type NotificationDraft } from '../components/NotificationChannelEditor';
 import OverdueBasisRadio from '../components/OverdueBasisRadio';
@@ -649,6 +650,7 @@ export default function Settings() {
           <MobilePullToRefresh onRefresh={refresh}>
             <div className="settings-grid">
               <div className="settings-grid-skins"><SkinManager /></div>
+              <div className="settings-grid-font-size"><FontSizeSettings /></div>
               <div className="settings-grid-password">
                 <PasswordCard />
               </div>

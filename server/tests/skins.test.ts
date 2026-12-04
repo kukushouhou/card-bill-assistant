@@ -32,6 +32,15 @@ afterEach(async () => {
 });
 
 describe('完整皮肤包', () => {
+  it('新包可省略旧坐标字号，旧包仍能导入，其他图表设置保持完整', async () => {
+    const files = await example();
+    const manifest = JSON.parse(files.get('skin.json')!.toString('utf8'));
+    for (const variant of Object.values(manifest.variants) as Array<{ tokens: { chart: { axisFontSize?: number } } }>) delete variant.tokens.chart.axisFontSize;
+    files.set('skin.json', Buffer.from(JSON.stringify(manifest)));
+    const installed = await store.install(await zip(files));
+    expect(installed.skin.manifest.variants['mobile-light'].tokens.chart).toEqual({ lineWidth: 2, pointSize: 3, gridWidth: 1 });
+    expect((await readSkinZip(await store.export('modern', '1.0.0'))).manifest.variants['mobile-light'].tokens.chart?.axisFontSize).toBe(12);
+  });
   it('两套内置包和四种效果均可校验，导出后可重复导入', async () => {
     expect((await store.list()).map(item => item.manifest.name).sort()).toEqual(['克制现代', '温润账本'].sort());
     const bytes = await store.export('modern', '1.0.0');

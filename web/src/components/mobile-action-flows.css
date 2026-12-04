@@ -17,7 +17,7 @@
   align-items: center;
   justify-content: center;
   color: var(--primary);
-  font-size: 21px;
+  font-size: var(--ant-font-size-heading-4);
   background: var(--primary-soft);
   border-radius: var(--radius-lg);
 }
@@ -32,7 +32,7 @@
 .mobile-action-identity-copy > span {
   overflow: hidden;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -40,7 +40,7 @@
 .mobile-action-identity-copy > strong {
   overflow: hidden;
   color: var(--primary);
-  font-size: 16px;
+  font-size: var(--ant-font-size-lg);
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -68,13 +68,13 @@
 
 .mobile-action-section-heading strong {
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--ant-font-size-lg);
   line-height: 1.4;
 }
 
 .mobile-action-section-heading span {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-lg);
   line-height: 1.5;
 }
 
@@ -111,7 +111,7 @@
 .mobile-payment-action-list .adm-list-item-content-main {
   padding: 14px 0;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   font-weight: 650;
 }
 
@@ -119,7 +119,7 @@
 .mobile-payment-action-list .adm-list-item-description {
   margin-top: 4px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   font-weight: 400;
 }
 
@@ -130,7 +130,7 @@
   align-items: center;
   justify-content: center;
   color: var(--warning);
-  font-size: 19px;
+  font-size: var(--ant-font-size-heading-4);
   background: color-mix(in srgb, var(--warning) 10%, var(--surface));
   border-radius: 13px;
 }
@@ -171,7 +171,7 @@
   align-items: center;
   justify-content: center;
   color: var(--primary);
-  font-size: 19px;
+  font-size: var(--ant-font-size-heading-4);
   background: var(--primary-soft);
   border-radius: 13px;
 }
@@ -196,7 +196,7 @@
 
 .mobile-status-terminal > .anticon {
   color: var(--success);
-  font-size: 22px;
+  font-size: var(--ant-font-size-heading-4);
 }
 
 .mobile-status-terminal > div {
@@ -210,7 +210,7 @@
 }
 
 .mobile-status-terminal span {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .mobile-status-confirm {
@@ -232,7 +232,7 @@
   align-items: center;
   justify-content: center;
   color: var(--warning);
-  font-size: 26px;
+  font-size: var(--ant-font-size-heading-2);
   background: color-mix(in srgb, var(--warning) 10%, var(--surface));
   border-radius: 19px;
 }
@@ -261,7 +261,7 @@
   max-width: 300px;
   margin-top: 0;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   line-height: 1.7;
 }
 
@@ -272,7 +272,7 @@
   margin-top: 10px;
   padding-top: 16px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   text-align: left;
   border-top: 1px solid var(--border);
 }
@@ -317,13 +317,13 @@
 .mobile-payment-summary span,
 .mobile-payment-preview span {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .mobile-payment-summary strong {
   overflow: hidden;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--ant-font-size-lg);
   text-overflow: ellipsis;
 }
 
@@ -340,7 +340,7 @@
   display: block;
   margin: 15px 0 7px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   font-weight: 600;
 }
 
@@ -384,7 +384,7 @@
 
 .mobile-payment-preview strong {
   color: var(--primary);
-  font-size: 18px;
+  font-size: var(--ant-font-size-lg);
 }
 
 .mobile-payment-preview .ant-tag {
@@ -416,7 +416,7 @@
 
 .mobile-payment-no-bill span {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .mobile-payment-confirm {
@@ -438,7 +438,7 @@
   align-items: center;
   justify-content: center;
   color: var(--success);
-  font-size: 27px;
+  font-size: var(--ant-font-size-heading-2);
   background: color-mix(in srgb, var(--success) 10%, var(--surface));
   border-radius: var(--radius-lg);
 }
@@ -458,7 +458,7 @@
   max-width: 300px;
   margin-top: 0;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   line-height: 1.7;
 }
 
@@ -482,7 +482,7 @@
 
 .mobile-payment-tx-more {
   margin: 10px 4px 0;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 @media (max-width: 359px) {

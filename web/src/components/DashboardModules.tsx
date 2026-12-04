@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Alert, Button, Popover, Progress, Radio, Segmented, Select, Spin, Tag } from 'antd';
 import type {
   BillRow,
@@ -25,12 +25,21 @@ import { currencyPrefix, formatMoney } from '../lib/money';
 import { overdueText } from '../lib/overdue';
 import { hasMetMinimumPayment, paidAmountOf } from '../lib/billPayment';
 import { displayDate, displayPeriod } from '../lib/displayDate';
+import { paymentTarget } from '../lib/billNavigation';
+import { paymentKey, usePaymentOperations } from '../lib/paymentOperations';
+import PaymentAction from './PaymentAction';
 import BillAnnualFeeTag from './BillAnnualFeeTag';
 import TrendChart from './TrendChart';
 import { DashboardColumnChart, DashboardDonutChart } from './DashboardCharts';
 
 const DEFAULT_PALETTE = ['#275da8', '#2e8b6e', '#d47a22', '#6c5ce7', '#c24168', '#0984e3', '#636e72'];
 const SHANGHAI_YMD_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
+
+/** 保留统一金额格式，仅在千分位分隔处提供换行机会，避免拆开最后的小数。 */
+function renderMoney(amount: number, currency: string) {
+  const groups = formatMoney(amount, currency).split(',');
+  return groups.map((group, index) => <Fragment key={index}>{index > 0 && <wbr />}{group}{index < groups.length - 1 ? ',' : ''}</Fragment>);
+}
 
 /** 统一按上海业务时区提取 YYYY-MM-DD，杜绝 UTC ISO 字符串直接截取导致日期早算 1 天。 */
 function toShanghaiYmd(value: string | Date): string {
@@ -442,11 +451,11 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
 
             <div className="dm-hero-amounts">
               <strong className={`dashboard-currency-value dm-hero-main-amt${compactCol ? ' is-compact' : ''}`}>
-                {formatMoney(cnyTotal, 'CNY')}
+                {renderMoney(cnyTotal, 'CNY')}
               </strong>
               {foreignTotals.map((f) => (
                 <span key={f.currency} className="dashboard-currency-value dm-hero-sub-amt">
-                  + {formatMoney(f.unpaidTotal, f.currency)}
+                  + {renderMoney(f.unpaidTotal, f.currency)}
                 </span>
               ))}
             </div>
@@ -532,10 +541,10 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
           </div>
 
           <div className="dm-clean-amounts">
-            <strong className="dashboard-currency-value dm-clean-main-amt">{formatMoney(cnyTotal, 'CNY')}</strong>
+            <strong className="dashboard-currency-value dm-clean-main-amt">{renderMoney(cnyTotal, 'CNY')}</strong>
             {foreignTotals.map((f) => (
               <span key={f.currency} className="dashboard-currency-value dm-clean-sub-amt">
-                + {formatMoney(f.unpaidTotal, f.currency)}
+                + {renderMoney(f.unpaidTotal, f.currency)}
               </span>
             ))}
           </div>
@@ -598,13 +607,13 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
             onKeyDown={(e) => handleKeyActivate(e, () => ctx.onNavigate('/bills'))}
           >
             <div className="dm-tile-kicker">当前待还 ({unpaidCount}笔)</div>
-            <div className="dashboard-currency-value dm-tile-big">{formatMoney(cnyTotal, 'CNY')}</div>
+            <div className="dashboard-currency-value dm-tile-big">{renderMoney(cnyTotal, 'CNY')}</div>
             <div className="dm-muted-xs">
               {foreignTotals.length > 0 ? (
                 foreignTotals.map((f, idx) => (
                   <span key={f.currency} className="dashboard-currency-value">
                     {idx > 0 ? ' · ' : ''}
-                    {formatMoney(f.unpaidTotal, f.currency)}
+                    {renderMoney(f.unpaidTotal, f.currency)}
                   </span>
                 ))
               ) : pendingSummaryLabel ? (
@@ -951,6 +960,7 @@ interface UnifiedTodoEntry {
 }
 
 function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: ModuleRenderContext }) {
+  const payments = usePaymentOperations();
   const [completingId, setCompletingId] = useState<number | null>(null);
   const completingRef = useRef(false);
   const [expandedAll, setExpandedAll] = useState(false);
@@ -1114,9 +1124,11 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
     );
 
     const btnText = b.recordType === 'card' ? '标记已还' : b.remainingAmount == null ? '填金额' : '标记已还';
+    const target = paymentTarget(b);
+    const marking = payments.get(paymentKey(target))?.status === 'pending';
 
     return (
-      <div key={entry.key} id={`home-${entry.key}`} className={rowBaseClass}>
+      <div key={entry.key} id={`home-${entry.key}`} className={`${rowBaseClass}${marking ? ' payment-operation-pending' : ''}`} aria-busy={marking}>
         <div className="dm-todo-left">
           {isCompact ? (
             <span className={`dm-dot ${urgent ? 'is-danger' : 'is-primary'}`} />
@@ -1167,9 +1179,9 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
 
         <div className="dm-todo-right">
           {!stackAmount && <div className="dm-todo-desk-amt">{amountNode}</div>}
-          <Button size="small" onClick={() => ctx.onPayBill(b)}>
+          <PaymentAction target={target} size="small" onClick={() => ctx.onPayBill(b)}>
             {btnText}
-          </Button>
+          </PaymentAction>
         </div>
       </div>
     );
@@ -1569,14 +1581,15 @@ function BreakdownModuleCard({ mod, ctx }: { mod: DashboardBreakdownModule; ctx:
           <div className="dm-empty">当前口径下暂无可拆解的支出记录</div>
         ) : mod.chartStyle === 'donut' ? (
           <div className={`dm-donut-layout${ctx.isMobile || ctx.compactCol ? ' is-stacked' : ''}`}>
-            <DashboardDonutChart rows={withPct} palette={palette} label={SCOPE_LABELS[mod.scope]} totalText={fmtCompact(total)} />
-            <div className="dm-donut-list dm-tabular">
+            <div className="dm-donut-visual"><DashboardDonutChart rows={withPct} palette={palette} label={SCOPE_LABELS[mod.scope]} totalText={fmtCompact(total)} /></div>
+            <div className={'dm-donut-list dm-tabular' + (mod.showPct ? ' has-percent' : '')}>
               {withPct.map((r, i) => (
                 <div key={r.name} className="dm-donut-row">
                   <div className="dm-donut-name">
                     <i className="dm-swatch" style={{ background: palette[i % palette.length] }} />
-                    <span className="dm-truncate">{r.name}</span>
-                    {mod.showCount && <small className="dm-muted-xs">({r.count}笔)</small>}
+                    <div className="dm-donut-name-copy"><span>{r.name}</span>
+                      {mod.showCount && <small className="dm-muted-xs">({r.count}笔)</small>}
+                    </div>
                   </div>
                   <div className="dm-donut-vals">
                     <strong>{fmtCompact(r.amount)}</strong>

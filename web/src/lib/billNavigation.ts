@@ -5,6 +5,7 @@ import type { BillRow } from '../api/types';
 import type { MarkPaidTarget } from '../components/MarkPaidModal';
 import { useBillDetails } from '../components/BillDetailsProvider';
 import { useResponsive } from '../responsive';
+import type { PaymentRefresh } from './paymentOperations';
 
 const sourceSnapshots = new Map<string, unknown>();
 /** 只登记筛选与展开状态，禁止登记卡片明文、PIN 或表单内容。 */
@@ -32,7 +33,7 @@ export function paymentTarget(row: BillRow): MarkPaidTarget {
   };
 }
 
-export function useBillNavigation(onPaid?: () => void) {
+export function useBillNavigation(onPaid?: PaymentRefresh) {
   const location = useLocation();
   const navigate = useMobileFlowNavigation();
   const openDetails = useBillDetails();

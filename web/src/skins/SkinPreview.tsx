@@ -6,6 +6,8 @@ import BusinessFlow from '../components/BusinessFlow';
 import AmountSummary from '../components/AmountSummary';
 import { prepareSkin, skinTheme } from './runtime';
 import { SkinAssetsContext } from './SkinAssets';
+import { useSkin } from './SkinProvider';
+import TypographyScope from './TypographyScope';
 import { ProfileOutlined, CreditCardOutlined, SettingOutlined } from './icons';
 import type { SkinDescriptor, SkinVariant } from './types';
 import './skins.css';
@@ -26,6 +28,7 @@ function Fixture({ mobile }: { mobile: boolean }) {
 }
 
 export default function SkinPreview({ skin, onClose, onApply, applying }: { skin: SkinDescriptor; onClose: () => void; onApply: () => Promise<void>; applying: boolean }) {
+  const { fontSizes } = useSkin();
   const frame = useRef<HTMLIFrameElement>(null);
   const [doc, setDoc] = useState<Document | null>(null);
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -56,6 +59,6 @@ export default function SkinPreview({ skin, onClose, onApply, applying }: { skin
     <div className="skin-preview-controls"><Segmented value={device} onChange={setDevice} options={[{ value: 'desktop', label: '电脑' }, { value: 'mobile', label: '手机' }]} /><Segmented value={mode} onChange={setMode} options={[{ value: 'light', label: '浅色' }, { value: 'dark', label: '深色' }]} /></div>
     {error && <Alert type="error" title={error} />}
     <div className="skin-preview-viewport"><iframe ref={frame} title="皮肤效果预览" sandbox="allow-same-origin" srcDoc={'<!doctype html><html><head><meta charset="utf-8"></head><body><div id="skin-preview-root"></div></body></html>'} onLoad={() => setDoc(frame.current?.contentDocument ?? null)} style={{ width: device === 'mobile' ? 390 : 1100, height: 620 }} /></div>
-    {doc?.getElementById('skin-preview-root') && createPortal(<SkinAssetsContext.Provider value={{ skin, variant }}><ConfigProvider button={{ autoInsertSpace: false }} locale={zhCN} theme={skinTheme(skin.manifest.variants[variant].tokens, mode === 'dark')} getPopupContainer={() => doc.body}><App><Fixture mobile={device === 'mobile'} /></App></ConfigProvider></SkinAssetsContext.Provider>, doc.getElementById('skin-preview-root')!)}
+    {doc?.getElementById('skin-preview-root') && createPortal(<SkinAssetsContext.Provider value={{ skin, variant }}><ConfigProvider button={{ autoInsertSpace: false }} locale={zhCN} theme={skinTheme(skin.manifest.variants[variant].tokens, mode === 'dark', false, fontSizes[device])} getPopupContainer={() => doc.body}><TypographyScope root={doc.documentElement} /><App><Fixture mobile={device === 'mobile'} /></App></ConfigProvider></SkinAssetsContext.Provider>, doc.getElementById('skin-preview-root')!)}
   </BusinessFlow>;
 }

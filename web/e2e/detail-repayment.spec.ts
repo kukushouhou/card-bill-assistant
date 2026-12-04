@@ -72,7 +72,7 @@ for (const width of [1440, 390]) test('空明细完成部分还款、全部还�
   await expect(sourceRow(page, '2233')).toBeVisible();
 });
 
-for (const width of [1440, 390]) test('提交失败保留输入，保存后的读取重试不再提交 ' + width, async ({ page }) => {
+for (const width of [1440, 390]) test('标记失败保留金额，标记后的读取重试不再提交 ' + width, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await page.goto('/transactions?billId=102');
   await details(page).getByRole('button', { name: '还款', exact: true }).click();
@@ -84,17 +84,16 @@ for (const width of [1440, 390]) test('提交失败保留输入，保存后的�
     else await route.continue();
   });
   await save(page, width, 'partial');
-  await expect(page.getByText('还款保存暂时失败', { exact: true })).toBeVisible();
-  await expect(payment(page, width).getByRole('spinbutton')).toHaveValue('12.34');
+  await expect(payment(page, width)).toBeHidden();
+  await expect(details(page).getByText('标记失败，请重试', { exact: true })).toBeVisible();
   await page.route('**/api/transactions?*', async route => {
     if (failRead) { failRead = false; await route.fulfill({ status: 500, json: { error: '暂时无法读取账单' } }); }
     else await route.continue();
   });
-  await save(page, width, 'partial');
+  await details(page).locator('.payment-action').getByRole('button', { name: '重试', exact: true }).click();
   await expect(payment(page, width)).toBeHidden();
-  await expect(details(page).getByText('还款已保存，账单明细刷新失败', { exact: true })).toBeVisible();
-  await expect(details(page).getByRole('button', { name: '还款', exact: true })).toBeDisabled();
-  await details(page).getByRole('button', { name: '重试', exact: true }).click();
+  await expect(details(page).getByText('还款已标记，账单明细刷新失败', { exact: true })).toBeVisible();
+  await details(page).locator('.payment-action').getByRole('button', { name: '重试', exact: true }).click();
   await expect(summary(page)).toContainText('¥22.26');
   expect(writes).toBe(2);
 });

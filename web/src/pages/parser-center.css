@@ -12,7 +12,7 @@
 .parser-result-bills { display: grid; gap: 10px; min-width: 0; }
 .parser-bill-summary { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .parser-bill-summary > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 12px; }
-.parser-bill-summary > header > span { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+.parser-bill-summary > header > span { color: var(--text-secondary); font-size: var(--ant-font-size-sm); white-space: nowrap; }
 .parser-bill-summary .info-fields { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .parser-bill-summary .info-field dd { text-align: right; }
 @media (width < 1024px) { .parser-run-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .parser-run-form > .ant-form-item:nth-child(-n+2) { grid-column: 1 / -1; } }
@@ -46,7 +46,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .parser-catalog-stats span {
@@ -59,7 +59,7 @@
 
 .parser-catalog-stats strong {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--ant-font-size);
 }
 
 .parser-bank-grid {
@@ -96,7 +96,7 @@
   height: 34px;
   border-radius: var(--radius);
   color: var(--primary);
-  font-size: 16px;
+  font-size: var(--ant-font-size-lg);
   background: var(--primary-soft);
 }
 
@@ -110,13 +110,13 @@
 .parser-bank-heading .ant-typography:first-child {
   overflow: hidden;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .parser-bank-heading .ant-typography:last-child {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .parser-bank-collapse {
@@ -174,7 +174,7 @@
   flex: 0 0 auto;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .parser-summary-meta .ant-tag {
@@ -188,7 +188,7 @@
 
 .parser-version {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   white-space: nowrap;
 }
 
@@ -208,12 +208,12 @@
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 7px;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .parser-rule-heading .ant-typography {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .parser-pattern-list {
@@ -346,9 +346,12 @@
   .mobile-parser-submit-button.ant-btn {
     width: auto;
     min-width: 132px;
-    min-height: 44px;
+    min-height: var(--ant-control-height);
     height: auto;
     padding-inline: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-parser-results {
@@ -456,14 +459,17 @@
   }
 
   .mobile-parser-result-view.ant-btn {
-    min-height: 44px;
+    min-height: var(--ant-control-height);
     margin-top: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-parser-results-footer {
     padding: 4px 0 14px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
     text-align: center;
   }
 }

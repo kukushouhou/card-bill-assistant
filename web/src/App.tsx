@@ -12,9 +12,9 @@ import {
   type ReactNode,
 } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
-import { Button, Result, Space, Spin } from 'antd';
+import { Alert, Button, Result, Space, Spin } from 'antd';
 import { ReloadOutlined, SyncOutlined } from './skins/icons';
-import { api } from './api/client';
+import { api, ApiError } from './api/client';
 import type { AppInfo, SetupStatus } from './api/types';
 import { AppNameContext, AppVersionContext, DEFAULT_APP_NAME } from './appName';
 import Setup from './pages/Setup';
@@ -131,11 +131,16 @@ export default function App() {
   const [authed, setAuthed] = useState(false);
   const [appName, setAppName] = useState(DEFAULT_APP_NAME);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const [startupAttempt, setStartupAttempt] = useState(0);
 
   useEffect(() => {
+    let active = true;
+    setStartupError(null);
     api
       .get<AppInfo>('/api/app')
       .then((info) => {
+        if (!active) return;
         // 接口返回空名/异常数据时回退默认名
         const name = typeof info?.name === 'string' && info.name.trim() ? info.name : DEFAULT_APP_NAME;
         setAppName(name);
@@ -147,28 +152,39 @@ export default function App() {
     api
       .get<SetupStatus>('/api/setup/status')
       .then(async (s) => {
-        if (!s.installed) {
+        if (!active) return;
+        if (s.dbOk !== true) throw new ApiError(503, '暂时无法读取数据库状态，请稍后重试');
+        if (s.installed === false) {
           setPhase('setup');
           return;
         }
+        if (s.installed !== true) throw new ApiError(502, '暂时无法确认系统状态，请稍后重试');
+        let authenticated = false;
         try {
           await api.get('/api/auth/me');
-          setAuthed(true);
+          authenticated = true;
         } catch {
-          setAuthed(false);
+          authenticated = false;
         }
+        if (!active) return;
+        setAuthed(authenticated);
         setPhase('ready');
       })
-      .catch(() => setPhase('setup')); // 状态接口异常也进向导，由向导页展示错误并支持重试
-  }, []);
+      .catch(error => {
+        if (active) setStartupError(error instanceof ApiError ? error.message : '暂时无法连接服务，请稍后重试');
+      });
+    return () => { active = false; };
+  }, [startupAttempt]);
 
   const content = (() => {
     if (phase === 'loading') {
       return (
         <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center' }}>
-          <Spin size="large" description="加载中…">
+          {startupError ? <Alert type="warning" showIcon title="连接暂未就绪" description={startupError}
+            style={{ width: 'min(480px, calc(100% - 32px))' }}
+            action={<Button onClick={() => { setStartupError(null); setStartupAttempt(value => value + 1); }}>重试</Button>} /> : <Spin size="large" description="加载中…">
             <div style={{ width: 120 }} />
-          </Spin>
+          </Spin>}
         </div>
       );
     }

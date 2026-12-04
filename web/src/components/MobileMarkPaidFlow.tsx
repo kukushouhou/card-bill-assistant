@@ -1,5 +1,5 @@
 import { displayDate, displayPeriod } from '../lib/displayDate';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useUnsavedExit } from '../lib/draftGuard';
 import {
   CheckCircleOutlined,
@@ -10,7 +10,8 @@ import {
 } from '../skins/icons';
 import { App, Button, InputNumber, Tag, Typography } from 'antd';
 import { List as MobileList } from 'antd-mobile';
-import { api, ApiError } from '../api/client';
+import { api } from '../api/client';
+import { usePaymentOperation, type PaymentRequest } from '../lib/paymentOperations';
 import { currencyPrefix, formatMoney } from '../lib/money';
 import type { PagedTransactions } from '../api/types';
 import type { MarkPaidTarget } from './MarkPaidModal';
@@ -40,42 +41,32 @@ function statusPreview(total: number | null, paid: number, minAmount: number | n
 function MobileCustomBillFlow({
   target,
   onClose,
-  onDone,
+  onSubmit,
 }: {
   target: MarkPaidTarget;
   onClose: () => void;
-  onDone: () => void;
+  onSubmit: (request: PaymentRequest) => void;
 }) {
   const { message } = App.useApp();
   const currency = target.currency ?? 'CNY';
   const [amount, setAmount] = useState<number | null>(target.amount ?? null);
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
+  const saving = usePaymentOperation(target)?.status === 'pending';
   const { requestExit, confirmation } = useUnsavedExit(amount !== (target.amount ?? null), onClose, saving);
 
   useEffect(() => setAmount(target.amount ?? null), [target]);
 
-  const submit = async () => {
-    if (!target.occurrenceId || savingRef.current) return;
+  const submit = () => {
+    if (!target.occurrenceId || saving) return;
     if (target.paidStatus !== 'paid' && target.businessType === 'dynamic_bill'
       && (amount == null || !Number.isFinite(amount) || amount < 0)) {
       message.warning('请输入本期账单金额');
       return;
     }
-    savingRef.current = true; setSaving(true);
-    try {
-      await api.put(`/api/reminders/occurrences/${target.occurrenceId}/paid`, target.paidStatus === 'paid'
+    onSubmit({ method: 'put', url: `/api/reminders/occurrences/${target.occurrenceId}/paid`,
+      body: target.paidStatus === 'paid'
         ? { action: 'unpaid' }
-        : { action: 'paid', ...(target.businessType === 'dynamic_bill' ? { amount } : {}) });
-      message.success(target.paidStatus === 'paid' ? '已恢复待还' : '已标记还款');
-      onDone();
-      onClose();
-    } catch (error) {
-      message.error(error instanceof ApiError ? error.message : '操作失败');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+        : { action: 'paid', ...(target.businessType === 'dynamic_bill' ? { amount } : {}) },
+      success: target.paidStatus === 'paid' ? '已恢复待还' : '已标记还款' });
   };
 
   return (
@@ -139,11 +130,11 @@ function MobileCustomBillFlow({
 function MobileCardMarkPaidFlow({
   target,
   onClose,
-  onDone,
+  onSubmit,
 }: {
   target: MarkPaidTarget;
   onClose: () => void;
-  onDone: () => void;
+  onSubmit: (request: PaymentRequest) => void;
 }) {
   const { message } = App.useApp();
   const hasBill = target.billId != null;
@@ -153,8 +144,7 @@ function MobileCardMarkPaidFlow({
   const [totalAmount, setTotalAmount] = useState<number | null>(hasBill ? target.amount ?? null : null);
   const [paidAmount, setPaidAmount] = useState<number | null>(hasBill ? currentPaid(target) : null);
   const [billTx, setBillTx] = useState<PagedTransactions | null>(null);
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
+  const saving = usePaymentOperation(target)?.status === 'pending';
   const { requestExit, confirmation } = useUnsavedExit(totalAmount !== (hasBill ? target.amount ?? null : null)
     || paidAmount !== (hasBill ? currentPaid(target) : null), onClose, saving);
 
@@ -228,67 +218,21 @@ function MobileCardMarkPaidFlow({
     return true;
   };
 
-  const submit = async () => {
-    if (!action || savingRef.current || !validate()) return;
-    savingRef.current = true; setSaving(true);
-    try {
-      if (hasBill) {
-        if (action === 'full') {
-          await api.put(`/api/bills/${target.billId}/paid`, { action: 'full' });
-          message.success('已登记全部还清');
-        } else if (action === 'unpaid') {
-          await api.put(`/api/bills/${target.billId}/paid`, { action: 'unpaid' });
-          message.success('已恢复待还');
-        } else {
-          const paid = paidAmount ?? 0;
-          if (target.amount != null && paid >= target.amount) {
-            await api.put(`/api/bills/${target.billId}/paid`, { action: 'full' });
-            message.success('已登记全部还清');
-          } else {
-            await api.put(`/api/bills/${target.billId}/paid`, { action: 'partial', paidAmount: paid });
-            message.success(
-              target.minAmount != null && paid >= target.minAmount
-                ? '已登记最低还款'
-                : '已更新累计已还金额',
-            );
-          }
-        }
-      } else if (action === 'none') {
-        await api.post('/api/bills/mark', {
-          cardId: target.cardId,
-          period: target.period,
-          currency,
-          mode: 'none',
-        });
-        message.success('已登记本期无需还款');
-      } else if (action === 'full') {
-        await api.post('/api/bills/mark', {
-          cardId: target.cardId,
-          period: target.period,
-          currency,
-          mode: 'full',
-          amount: totalAmount,
-        });
-        message.success('已登记全部还清');
-      } else {
-        await api.post('/api/bills/mark', {
-          cardId: target.cardId,
-          period: target.period,
-          currency,
-          mode: 'partial',
-          amount: totalAmount,
-          paidAmount,
-        });
-        message.success('已登记部分还款');
-      }
-      onDone();
-      onClose();
-    } catch (err) {
-      message.error(err instanceof ApiError ? err.message : '操作失败');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
+  const submit = () => {
+    if (!action || saving || !validate()) return;
+    if (hasBill) {
+      const paid = paidAmount ?? 0;
+      const nextAction = action === 'partial' && target.amount != null && paid >= target.amount ? 'full' : action;
+      onSubmit({ method: 'put', url: `/api/bills/${target.billId}/paid`,
+        body: { action: nextAction, ...(nextAction === 'partial' ? { paidAmount: paid } : {}) },
+        success: nextAction === 'full' ? '已登记全部还清' : nextAction === 'unpaid' ? '已恢复待还'
+          : target.minAmount != null && paid >= target.minAmount ? '已登记最低还款' : '已更新累计已还金额' });
+      return;
     }
+    onSubmit({ method: 'post', url: '/api/bills/mark',
+      body: { cardId: target.cardId, period: target.period, currency, mode: action,
+        ...(action !== 'none' ? { amount: totalAmount } : {}), ...(action === 'partial' ? { paidAmount } : {}) },
+      success: action === 'none' ? '已登记本期无需还款' : action === 'full' ? '已登记全部还清' : '已登记部分还款' });
   };
 
   const currentStatus = target.paidStatus === 'paid'
@@ -547,7 +491,7 @@ function MobileCardMarkPaidFlow({
 export default function MobileMarkPaidFlow(props: {
   target: MarkPaidTarget;
   onClose: () => void;
-  onDone: () => void;
+  onSubmit: (request: PaymentRequest) => void;
 }) {
   return props.target.targetType === 'custom'
     ? <MobileCustomBillFlow {...props} />

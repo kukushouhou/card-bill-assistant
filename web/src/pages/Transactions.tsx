@@ -13,6 +13,8 @@ import { formatMoney } from '../lib/money';
 import { useResponsive } from '../responsive';
 import TransactionBillSummary from '../components/TransactionBillSummary';
 import MarkPaidModal, { type MarkPaidTarget } from '../components/MarkPaidModal';
+import PaymentAction from '../components/PaymentAction';
+import { usePaymentOperation, type PaymentRefresh } from '../lib/paymentOperations';
 import './transactions.css';
 
 const { RangePicker } = DatePicker;
@@ -75,7 +77,7 @@ interface TransactionsContentProps {
   params: URLSearchParams;
   onParamsChange: (params: URLSearchParams) => void;
   sourceCardId?: number;
-  onPaid?: () => void;
+  onPaid?: PaymentRefresh;
   onPaymentActiveChange?: (active: boolean) => void;
 }
 
@@ -121,14 +123,21 @@ export function TransactionsContent({ params, onParamsChange, sourceCardId, onPa
   const cardsResource = useResource<CardRow[]>('/api/cards');
 
   // 升级迁移等全局流程改写业务数据后，挂载中的明细页重新加载。
-  useDataChanged(() => {
-    void resource.refresh();
-    void cardsResource.refresh();
+  useDataChanged(async () => {
+    const results = await Promise.all([resource.refresh(), cardsResource.refresh()]);
+    return results.every(Boolean);
   });
   const cards = cardsResource.data ?? [];
   const billId = params.get('billId') ?? params.get('scopeBillId');
   const history = params.has('scopeBillId');
   const context = data.context;
+  const contextTarget: MarkPaidTarget | null = context && !history ? {
+    billId: context.billId, cardId: context.cardId, bankName: context.bankName,
+    cardLast4: context.cardLast4, period: context.period, currency: context.currency, amount: context.amount,
+    minAmount: context.minAmount, paidStatus: context.paidStatus, paidAmount: context.paidAmount,
+    annualFeeAmount: context.annualFeeAmount,
+  } : null;
+  const paymentOperation = usePaymentOperation(contextTarget);
   const scopedIds = context?.cards.map(card => card.id);
   const noRecords = params.has('q') || params.has('period') || params.has('dateFrom') || params.has('cardId') ? '没有符合筛选条件的明细' : billId && !history ? '该账单暂无明细' : '暂无账单明细';
   const banks = useMemo(() => [...new Set(cards.map((card) => card.bankName))].sort(), [cards]);
@@ -285,13 +294,11 @@ export function TransactionsContent({ params, onParamsChange, sourceCardId, onPa
         <div className="transaction-context-heading">
           <div><h3>{context ? context.bankName + ' · ' + (history ? '历史明细' : displayPeriod(context.period)) : '账单明细'}</h3>{context && <span>卡尾 {context.cards.map(card => card.cardLast4).join(' / ')}</span>}</div>
           <div className="transaction-context-actions">
-            {context && !history && <Button type={context.paidStatus === 'paid' ? 'default' : 'primary'} disabled={loading || !!error}
-              onClick={() => setMarkTarget({ billId: context.billId, cardId: context.cardId, bankName: context.bankName,
-                cardLast4: context.cardLast4, period: context.period, currency: context.currency, amount: context.amount,
-                minAmount: context.minAmount, paidStatus: context.paidStatus, paidAmount: context.paidAmount,
-                annualFeeAmount: context.annualFeeAmount })}>
-              {context.paidStatus === 'paid' ? '调整还款' : '还款'}
-            </Button>}
+            {contextTarget && <PaymentAction target={contextTarget}
+              type={contextTarget.paidStatus === 'paid' ? 'default' : 'primary'} disabled={(loading || !!error) && !paymentOperation}
+              onClick={() => setMarkTarget(contextTarget)}>
+              {contextTarget.paidStatus === 'paid' ? '调整还款' : '还款'}
+            </PaymentAction>}
           </div>
         </div>
         {context && !history && <TransactionBillSummary bill={context} />}
@@ -302,7 +309,7 @@ export function TransactionsContent({ params, onParamsChange, sourceCardId, onPa
         </div>
       </section>}
       {(!billId || history) && (isMobile ? mobileFilters : desktopFilters)}
-      {error && <Alert type="error" showIcon title={paymentSaved ? '还款已保存，账单明细刷新失败' : '账单明细加载失败'} description={error} action={<Button onClick={() => void resource.refresh()}>重试</Button>} />}
+      {error && <Alert type="error" showIcon title={paymentSaved ? '还款已标记，账单明细刷新失败' : '账单明细加载失败'} description={error} action={<Button onClick={() => void resource.refresh()}>重试</Button>} />}
       {(!error || resource.data) && (isMobile ? (
         <div className="transaction-mobile-list">
           {loading && data.items.length === 0 ? <Spin /> : data.items.length === 0 ? <Empty description={noRecords} /> : data.items.map((row) => (
@@ -355,10 +362,10 @@ export function TransactionsContent({ params, onParamsChange, sourceCardId, onPa
           ]}
         />
       ))}
-      <MarkPaidModal target={markTarget} onClose={() => setMarkTarget(null)} onDone={() => {
+      <MarkPaidModal target={markTarget} onClose={() => setMarkTarget(null)} onDone={async () => {
         setPaymentSaved(true);
-        void resource.refresh();
-        onPaid?.();
+        const results = await Promise.all([resource.refresh(), onPaid?.()]);
+        return results.every(result => result !== false);
       }} />
     </div>
   );

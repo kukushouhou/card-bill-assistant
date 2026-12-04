@@ -1,7 +1,17 @@
 .skin-manager-toolbar, .skin-preview-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.font-size-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ant-margin-lg); }
+.font-size-setting { min-width: 0; }
+.font-size-setting-heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ant-margin-sm); }
+.font-size-setting-heading > span { font-size: var(--ant-font-size); font-weight: 600; }
+.font-size-setting .ant-segmented-group { align-items: stretch; }
+.font-size-setting .ant-segmented-item { min-width: 0; }
+.font-size-setting .ant-segmented-item-label { display: flex; align-items: center; justify-content: center; min-height: var(--ant-control-height); height: 100%; padding: var(--ant-padding-xs); line-height: var(--ant-line-height); white-space: normal; }
+.font-size-preview { display: grid; gap: var(--ant-margin-xs); margin-top: var(--ant-margin-sm); padding: var(--ant-padding); background: var(--background); border-radius: var(--radius); overflow-wrap: anywhere; }
+.font-size-preview > span { color: var(--text-secondary); }
+@media (width < 1024px) { .font-size-settings { grid-template-columns: minmax(0, 1fr); } }
 .skin-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 20px; }
 .builtin-skin-picker { margin-top: 24px; }
-.builtin-skin-picker h3 { margin: 0 0 14px; font-size: 15px; }
+.builtin-skin-picker h3 { margin: 0 0 14px; font-size: var(--ant-font-size-lg); }
 .builtin-skin-options.ant-radio-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; width: 100%; }
 /* 独立选项卡不沿用连续单选按钮的负边距，保证预览与标题始终等宽对齐。 */
 .builtin-skin-options.ant-radio-group .builtin-skin-option.ant-radio-button-wrapper { display: block; height: auto; margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); white-space: normal; line-height: 1.5; }
@@ -10,8 +20,8 @@
 .builtin-skin-content { display: grid; gap: 14px; }
 .builtin-skin-preview { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; object-position: center; border-radius: var(--radius); background: var(--background); }
 .builtin-skin-caption { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; color: var(--text); }
-.builtin-skin-caption > span { font-size: 12px; color: var(--primary); }
-.builtin-skin-content p { margin: 6px 0 0; color: var(--text-secondary); font-size: 13px; }
+.builtin-skin-caption > span { font-size: var(--ant-font-size-sm); color: var(--primary); }
+.builtin-skin-content p { margin: 6px 0 0; color: var(--text-secondary); font-size: var(--ant-font-size); }
 @media (width < 1024px) {
   .builtin-skin-options.ant-radio-group { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .builtin-skin-content { grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 12px; }
@@ -42,5 +52,6 @@
 .g2-tooltip { background: var(--elevated) !important; color: var(--text) !important; border: 1px solid var(--border); border-radius: var(--radius) !important; font-family: var(--font-family) !important; }
 .g2-tooltip-title, .g2-tooltip-list-item-name-label { color: var(--text-secondary) !important; }
 .g2-tooltip-list-item-value { color: var(--text) !important; }
+.g2-tooltip, .g2-tooltip-title, .g2-tooltip-list-item, .g2-tooltip-list-item-name, .g2-tooltip-list-item-name-label, .g2-tooltip-list-item-value { font-size: var(--ant-font-size-sm) !important; line-height: var(--ant-line-height-sm) !important; }
 
-.app-version-suffix { display: inline-block; margin-left: 10px; font-size: 12px; font-weight: 400; line-height: 1.4; white-space: nowrap; opacity: .7; vertical-align: baseline; }
+.app-version-suffix { display: inline-block; margin-left: 10px; font-size: var(--ant-font-size-sm); font-weight: 400; line-height: 1.4; white-space: nowrap; opacity: .7; vertical-align: baseline; }

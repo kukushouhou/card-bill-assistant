@@ -2,10 +2,11 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useR
 import { Modal, Spin } from 'antd';
 import { useLocation } from 'react-router';
 import { useResponsive } from '../responsive';
+import type { PaymentRefresh } from '../lib/paymentOperations';
 
 const TransactionsContent = lazy(() => import('../pages/Transactions').then(module => ({ default: module.TransactionsContent })));
 type BillDestination = number | { cardId: number };
-type OpenDetails = (target: BillDestination, onPaid?: () => void) => void;
+type OpenDetails = (target: BillDestination, onPaid?: PaymentRefresh) => void;
 const BillDetailsContext = createContext<OpenDetails | null>(null);
 
 export function useBillDetails() { return useContext(BillDetailsContext); }
@@ -15,7 +16,7 @@ export function BillDetailsProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { isMobile } = useResponsive();
   const sequence = useRef(0);
-  const [detail, setDetail] = useState<{ key: number; params: URLSearchParams; sourceCardId?: number; onPaid?: () => void } | null>(null);
+  const [detail, setDetail] = useState<{ key: number; params: URLSearchParams; sourceCardId?: number; onPaid?: PaymentRefresh } | null>(null);
   const [paymentActive, setPaymentActive] = useState(false);
   const open = useCallback<OpenDetails>((target, onPaid) => {
     setDetail({ key: ++sequence.current, onPaid,

@@ -1,5 +1,6 @@
 import { useContext, useMemo, useRef } from 'react';
 import { Column, Pie } from '@ant-design/plots';
+import { theme } from 'antd';
 import { SkinAssetsContext } from '../skins/SkinAssets';
 import { displayPeriod } from '../lib/displayDate';
 import { formatMoney } from '../lib/money';
@@ -20,6 +21,7 @@ export function DashboardColumnChart({ items, currency, selectedPeriod, average,
   onSelect: (period: string) => void;
 }) {
   const appearance = useContext(SkinAssetsContext);
+  const { token } = theme.useToken();
   const visual = appearance?.skin.manifest.variants[appearance.variant].tokens;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
@@ -41,8 +43,8 @@ export function DashboardColumnChart({ items, currency, selectedPeriod, average,
       maxWidth: 28,
     },
     axis: {
-      x: { title: false as const, labelAutoRotate: false, labelAutoHide: true, labelFormatter: (period: string) => displayPeriod(period), labelFill: visual?.textSecondary, labelFontSize: 11 },
-      y: { title: false as const, labelFill: visual?.textSecondary, gridStroke: visual?.border, labelFontSize: 10, labelFormatter: (value: number) => Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)}万` : String(value) },
+      x: { title: false as const, labelAutoRotate: false, labelAutoHide: true, labelFormatter: (period: string) => displayPeriod(period), labelFill: visual?.textSecondary, labelFontSize: token.fontSizeSM, labelFontFamily: token.fontFamily },
+      y: { title: false as const, labelFill: visual?.textSecondary, gridStroke: visual?.border, labelFontSize: token.fontSizeSM, labelFontFamily: token.fontFamily, labelFormatter: (value: number) => Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)}万` : String(value) },
     },
     tooltip: {
       title: 'periodLabel',
@@ -52,9 +54,9 @@ export function DashboardColumnChart({ items, currency, selectedPeriod, average,
       ],
     },
     interaction: { tooltip: { shared: true, wait: 0 } },
-    labels: peakPeriod ? [{ text: (item: MonthlyColumn) => item.period === peakPeriod ? '峰值' : '', position: 'top', style: { fill: visual?.danger, fontSize: 10, dy: -12 } }] : [],
+    labels: peakPeriod ? [{ text: (item: MonthlyColumn) => item.period === peakPeriod ? '峰值' : '', position: 'top', style: { fill: visual?.danger, fontSize: token.fontSizeSM, fontFamily: token.fontFamily, dy: -token.fontSizeSM } }] : [],
     annotations: average == null ? [] : [{ type: 'lineY', data: [{ value: average }], yField: 'value', style: { stroke: visual?.primary, lineDash: [4, 3], opacity: 0.55 } }],
-  }), [data, currency, selectedPeriod, average, peakPeriod, appearance?.variant, visual]);
+  }), [data, currency, selectedPeriod, average, peakPeriod, appearance?.variant, visual, token.fontSizeSM, token.fontFamily]);
 
   return <div className="dashboard-column-chart" data-skin-slot="chart">
     <Column {...config} onReady={({ chart }) => {
@@ -78,10 +80,11 @@ export function DashboardDonutChart({ rows, palette, label, totalText }: {
     data: rows,
     angleField: 'amount',
     colorField: 'name',
-    width: 98,
-    height: 98,
-    autoFit: false,
+    autoFit: true,
+    containerStyle: { width: '100%', height: '100%' },
     padding: 0,
+    margin: 0,
+    inset: 0,
     radius: 0.98,
     innerRadius: 0.72,
     animate: false,
@@ -96,7 +99,7 @@ export function DashboardDonutChart({ rows, palette, label, totalText }: {
     ] },
   }), [rows, palette, appearance]);
   return <div className="dashboard-donut-chart" data-skin-slot="chart">
-    <Pie {...config} />
+    <div className="dashboard-donut-plot"><Pie {...config} /></div>
     <div className="dashboard-donut-summary"><span>{label}</span><strong>{totalText}</strong></div>
   </div>;
 }

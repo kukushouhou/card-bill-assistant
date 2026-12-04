@@ -1,6 +1,12 @@
 /* 默认可用外观；皮肤运行时通过同一语义接口覆盖。 */
-:root { --background: #f3f5f8; --surface: #fff; --elevated: #fff; --text: #1b2a3b; --text-secondary: #58687a; --border: #dce2e9; --primary: #275da8; --primary-soft: #eaf1fb; --surface-hover: #eaf1fb; --danger: #b5302c; --success: #217450; --warning: #8c650f; --radius: 10px; --radius-lg: 14px; --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; --font-size: 14px; }
+:root { --background: #f3f5f8; --surface: #fff; --elevated: #fff; --text: #1b2a3b; --text-secondary: #58687a; --border: #dce2e9; --primary: #275da8; --primary-soft: #eaf1fb; --surface-hover: #eaf1fb; --danger: #b5302c; --success: #217450; --warning: #8c650f; --radius: 10px; --radius-lg: 14px; --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; --font-size: var(--ant-font-size, 1rem); }
 body { font-family: var(--font-family); font-size: var(--font-size); }
+/* 壳层高度由主题中的文字、图标和间距共同决定，内容留白使用同一组度量。 */
+:root {
+  --desktop-header-height: calc(var(--ant-control-height-lg) + var(--ant-padding-xs) * 2);
+  --mobile-header-height: var(--ant-control-height);
+  --mobile-nav-height: calc(var(--ant-font-size-heading-4) + var(--ant-font-size-sm) * var(--ant-line-height-sm) + var(--ant-padding-xs) * 2 + var(--ant-margin-xxs));
+}
 html,
 body,
 #root {
@@ -36,7 +42,7 @@ select {
 .choice-card-group .ant-radio-button-wrapper {
   flex: 1 1 150px;
   min-width: 0;
-  min-height: 76px;
+  min-height: calc(var(--ant-control-height) + var(--ant-control-height-sm));
   height: auto;
   display: flex;
   flex-direction: column;
@@ -72,11 +78,11 @@ select {
 }
 
 .desktop-app-header {
-  height: 64px;
+  height: var(--desktop-header-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
+  padding: 0 var(--ant-padding-lg);
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(12px);
@@ -87,12 +93,12 @@ select {
 }
 
 .desktop-app-brand { display: flex; align-items: center; gap: 10px; }
-.desktop-brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--surface); background: var(--text); font-size: 18px; }
-.desktop-app-brand > .ant-typography { font-size: 16px; font-weight: 650; }
+.desktop-brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--surface); background: var(--text); font-size: var(--ant-font-size-lg); }
+.desktop-app-brand > .ant-typography { font-size: var(--ant-font-size-lg); font-weight: 650; }
 
 .app-shell-main-row {
   display: flex;
-  min-height: calc(100vh - 64px);
+  min-height: calc(100vh - var(--desktop-header-height));
 }
 
 .desktop-app-sider {
@@ -144,17 +150,17 @@ select {
 @media (min-width: 1024px) {
   .desktop-app-sider { width: 208px; flex-basis: 208px; }
   .desktop-app-sider .ant-menu { padding-top: 20px; }
-  .desktop-app-sider .ant-menu-item { height: 42px; line-height: 42px; margin: 5px 12px; width: calc(100% - 24px); border-radius: 9px; font-size: 13px; }
+  .desktop-app-sider .ant-menu-item { display: flex; align-items: center; min-height: var(--ant-control-height); height: auto; line-height: var(--ant-line-height); padding-block: var(--ant-padding-xs); margin: var(--ant-margin-xxs) var(--ant-margin-sm); width: calc(100% - var(--ant-margin-sm) * 2); border-radius: var(--radius); font-size: var(--ant-font-size); }
   .desktop-app-sider .ant-menu-item-selected { font-weight: 600; }
-  .desktop-app-sider .ant-menu-item .anticon { font-size: 17px; }
+  .desktop-app-sider .ant-menu-item .anticon { font-size: var(--ant-font-size-lg); }
   .app-shell-desktop .route-outlet > .page.page-desktop { padding: 28px 24px; }
-  .page-desktop .page-heading > .ant-typography { font-size: 22px; font-weight: 650; }
+  .page-desktop .page-heading > .ant-typography { font-size: var(--ant-font-size-heading-3); font-weight: 650; }
   .desktop-header-actions .ant-segmented { background: var(--background); }
-  .desktop-header-actions .ant-segmented-item-label { font-size: 12px; }
+  .desktop-header-actions .ant-segmented-item-label { font-size: var(--ant-font-size-sm); }
 }
 
 .mobile-flow-screen {
-  min-height: calc(100dvh - 45px);
+  min-height: calc(100dvh - var(--mobile-header-height));
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -177,7 +183,7 @@ select {
 }
 
 .mobile-refresh-surface {
-  min-height: calc(100dvh - 45px - 58px - env(safe-area-inset-bottom));
+  min-height: calc(100dvh - var(--mobile-header-height) - var(--mobile-nav-height) - env(safe-area-inset-bottom));
 }
 
 .mobile-inline-confirm {
@@ -202,7 +208,10 @@ select {
 .mobile-flow-action-row .ant-btn {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--ant-control-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .mobile-empty {
@@ -246,15 +255,15 @@ select {
 .setup-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
 .setup-actions > .ant-btn { min-width: 104px; }
 .setup-color-mode { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
-.setup-color-mode h3 { margin: 0; font-size: 15px; }
+.setup-color-mode h3 { margin: 0; font-size: var(--ant-font-size-lg); }
 .setup-mobile-progress { display: grid; gap: 12px; margin-bottom: 24px; }
 .setup-mobile-progress > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.setup-mobile-progress > div:first-child > span { color: var(--text-secondary); font-size: 13px; }
+.setup-mobile-progress > div:first-child > span { color: var(--text-secondary); font-size: var(--ant-font-size); }
 .setup-progress-track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .setup-progress-track > span { height: 3px; border-radius: 3px; background: var(--border); }
 .setup-progress-track > .is-complete { background: var(--primary); }
 @media (width < 1024px) { .setup-actions > .ant-btn:last-child { flex: 1; } }
-@media (width < 1024px) { .setup-card .ant-col-md-12 { flex-basis: 100%; max-width: 100%; } .setup-check > .ant-btn { min-height: 44px; } }
+@media (width < 1024px) { .setup-card .ant-col-md-12 { flex-basis: 100%; max-width: 100%; } .setup-check > .ant-btn { min-height: var(--ant-control-height); display: inline-flex; align-items: center; justify-content: center; } }
 
 .notification-pair-list > .ant-form-item-row {
   display: block;
@@ -323,14 +332,14 @@ select {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   line-height: 1.6;
   background: var(--surface-hover);
   border-radius: var(--radius);
 }
 
 .stat-card .ant-statistic-content-value {
-  font-size: 22px;
+  font-size: var(--ant-font-size-heading-4);
 }
 
 .amount-strong {
@@ -367,9 +376,9 @@ select {
   transform: rotate(-45deg);
   background: rgba(20, 27, 45, 0.72);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm);
   font-weight: 600;
-  line-height: 18px;
+  line-height: var(--ant-line-height);
   letter-spacing: 1px;
   text-align: center;
 }
@@ -405,43 +414,43 @@ select {
   display: inline-flex;
   align-items: center;
   line-height: 1;
-  height: 18px;
+  height: auto;
 }
 
 .bank-card-settings {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: calc(var(--ant-font-size) * 1.2);
   line-height: 1;
-  height: 18px;
+  height: auto;
   cursor: pointer;
   color: inherit;
   opacity: 0.95;
 }
 
-/* 银行名行框压到与 18px 图标同高，汉字中线对齐齿轮中线 */
+/* 行框随主题字级增长，保持汉字、齿轮与标签的视觉中线对齐。 */
 .bank-card-bank {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   font-weight: 600;
-  line-height: 18px;
-  height: 18px;
+  line-height: var(--ant-line-height);
+  height: auto;
   color: #fff;
 }
 
 /* 角标/年费日与图标同高，文字垂直居中 */
 .bank-card-title .ant-tag {
   margin-inline-end: 0;
-  height: 18px;
-  line-height: 18px;
+  height: auto;
+  line-height: var(--ant-line-height);
   padding-block: 0;
   display: inline-flex;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .bank-card-group-trigger {
@@ -466,7 +475,7 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 22px;
+  font-size: var(--ant-font-size-heading-4);
   font-weight: 600;
   /* 字间距与上下留白向实体信用卡的号码排版靠拢 */
   letter-spacing: 5px;
@@ -475,14 +484,16 @@ select {
   margin: 20px 0 12px;
 }
 
-/* PIN 验证展开后的完整卡号：位数多，收小字号与间距 */
+/* 卡号按现有四位分组自然换行，为右侧眼睛保留空间，不能裁切卡尾。 */
 .bank-card-no > span:not(.bank-card-no-full) {
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (width >= 1200px) and (width < 1420px) {
   .bank-card-no {
-    font-size: clamp(17px, calc(2.2vw - 9.4px), 22px);
+    font-size: var(--ant-font-size-heading-4);
     letter-spacing: clamp(2px, calc(1.3vw - 13.6px), 5px);
   }
 }
@@ -490,11 +501,13 @@ select {
 .bank-card-no .bank-card-no-full,
 .bank-card-no-full {
   white-space: normal;
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   letter-spacing: 2px;
   line-height: 1.5;
-  word-break: break-all;
+  word-break: normal;
 }
+
+.bank-card-no-full ~ .bank-card-eye { font-size: var(--ant-font-size); }
 
 /* 卡号右边眼睛：与卡号同大小、垂直居中（父级 gap:8px 为合理间距） */
 .bank-card-eye {
@@ -502,7 +515,7 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1em;
+  font-size: inherit;
   line-height: 1;
   cursor: pointer;
   opacity: 0.9;
@@ -522,7 +535,7 @@ select {
 }
 
 .bank-card-secret-value {
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   font-weight: 600;
   letter-spacing: 1px;
 }
@@ -537,13 +550,13 @@ select {
 }
 
 .bank-card-label {
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm);
   opacity: 0.75;
   line-height: 1.4;
 }
 
 .bank-card-value {
-  font-size: 14px;
+  font-size: var(--ant-font-size);
   font-weight: 600;
   line-height: 1.4;
   font-variant-numeric: lining-nums tabular-nums;
@@ -556,7 +569,7 @@ select {
 .bank-card-holder {
   margin-top: 10px;
   color: rgba(255, 255, 255, 0.8);
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 /* 走势图容器：@ant-design/plots Line 内置 tooltip */
@@ -583,7 +596,7 @@ select {
 .dash-stat-note {
   display: block;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 /* 待办色带：逾期红 / 今天橙 / 未到灰蓝 */
@@ -652,7 +665,7 @@ select {
     top: 0;
     z-index: 30;
     display: block;
-    min-height: calc(45px + env(safe-area-inset-top));
+    min-height: calc(var(--mobile-header-height) + env(safe-area-inset-top));
     padding-top: env(safe-area-inset-top);
     background: color-mix(in srgb, var(--surface) 96%, transparent);
     border-bottom: 1px solid var(--border);
@@ -660,15 +673,15 @@ select {
   }
 
   .mobile-app-header .adm-nav-bar {
-    --height: 45px;
+    --height: var(--mobile-header-height);
     font-weight: 650;
   }
 
   .mobile-app-header .mobile-nav-back-button {
-    width: 44px;
-    min-width: 44px;
+    width: var(--ant-control-height);
+    min-width: var(--ant-control-height);
     padding: 0;
-    font-size: 18px;
+    font-size: var(--ant-font-size-lg);
   }
 
 .mobile-flow-nav-title {
@@ -681,7 +694,7 @@ select {
 
   .mobile-flow-screen {
     position: fixed;
-    top: calc(45px + env(safe-area-inset-top));
+    top: calc(var(--mobile-header-height) + env(safe-area-inset-top));
     right: 0;
     bottom: 0;
     left: 0;
@@ -701,7 +714,7 @@ select {
   .app-shell-content {
     width: 100%;
     overflow: visible;
-    padding-bottom: calc(58px + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
   }
 
   .page {
@@ -728,7 +741,7 @@ select {
     bottom: 0;
     z-index: 40;
     display: block;
-    min-height: calc(58px + env(safe-area-inset-bottom));
+    min-height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
     background: color-mix(in srgb, var(--surface) 96%, transparent);
     border-top: 1px solid var(--border);
     box-shadow: 0 -8px 30px rgba(32, 44, 78, 0.08);
@@ -736,7 +749,16 @@ select {
   }
 
   .mobile-bottom-nav .adm-tab-bar-item {
-    min-height: 54px;
+    min-height: var(--mobile-nav-height);
+    padding: var(--ant-padding-xs) var(--ant-padding-sm);
+  }
+
+  .mobile-bottom-nav .adm-tab-bar-item-icon { font-size: var(--ant-font-size-heading-4); height: 1em; }
+  .mobile-bottom-nav .adm-tab-bar-item-title-with-icon { margin-top: var(--ant-margin-xxs); }
+
+  .mobile-bottom-nav .adm-tab-bar-item-title {
+    min-height: calc(var(--ant-font-size-sm) * var(--ant-line-height-sm));
+    line-height: var(--ant-line-height-sm);
   }
 
   .mobile-tab-action {
@@ -748,10 +770,10 @@ select {
     justify-content: center;
     width: 100%;
     height: 100%;
-    padding: 0 4px 4px;
+    padding: 0 var(--ant-padding-xxs) var(--ant-padding-xs);
     color: inherit;
     font: inherit;
-    line-height: 15px;
+    line-height: inherit;
     background: transparent;
     border: 0;
     cursor: pointer;
@@ -765,7 +787,7 @@ select {
 
   .mobile-more-page {
     display: block;
-    min-height: calc(100dvh - 45px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    min-height: calc(100dvh - var(--mobile-header-height) - var(--mobile-nav-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     padding: 12px;
   }
 
@@ -828,11 +850,14 @@ select {
   .mobile-app-header button,
 
   .mobile-history-task-bar {
-    min-height: 44px;
+    min-height: var(--ant-control-height);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
-  .mobile-header-date { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .mobile-header-action.ant-btn { min-width: 52px; padding-inline: 0; color: var(--primary); font-size: 13.5px; font-weight: 600; }
+  .mobile-header-date { color: var(--text-secondary); font-size: var(--ant-font-size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mobile-header-action.ant-btn { min-width: var(--ant-control-height); padding-inline: 0; color: var(--primary); font-size: var(--ant-font-size); font-weight: 600; }
 
   .page-mobile input.ant-input,
   .mobile-flow-screen input.ant-input,
@@ -846,7 +871,7 @@ select {
   .mobile-flow-screen .ant-select-single,
   .page-mobile .ant-select-single .ant-select-selector,
   .mobile-flow-screen .ant-select-single .ant-select-selector {
-    min-height: 44px;
+    min-height: var(--ant-control-height);
   }
 
   .page-mobile .ant-input-affix-wrapper input.ant-input,
@@ -857,7 +882,7 @@ select {
   .page-mobile .ant-input-password-icon,
   .mobile-flow-screen .ant-input-password-icon {
     width: 44px;
-    height: 44px;
+    height: var(--ant-control-height);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -878,7 +903,7 @@ select {
 
   .page-mobile .ant-input-number-input,
   .mobile-flow-screen .ant-input-number-input {
-    height: 42px;
+    height: calc(var(--ant-control-height) - var(--ant-line-width) * 2);
   }
 
   .page-mobile .ant-select-single .ant-select-selector,
@@ -891,7 +916,7 @@ select {
   .mobile-flow-screen .ant-select-multiple,
   .page-mobile .ant-select-multiple .ant-select-selector,
   .mobile-flow-screen .ant-select-multiple .ant-select-selector {
-    min-height: 44px;
+    min-height: var(--ant-control-height);
     height: auto;
   }
 
@@ -925,7 +950,7 @@ select {
     max-width: 100%;
     min-height: 32px;
     height: auto;
-    line-height: 30px;
+    line-height: var(--ant-line-height);
   }
 
   .page-mobile .ant-select-multiple .ant-select-selection-search,
@@ -934,7 +959,7 @@ select {
   .mobile-flow-screen .ant-select-multiple .ant-select-selection-search-input {
     min-height: 32px;
     height: 32px;
-    line-height: 32px;
+    line-height: var(--ant-line-height);
   }
 
   .page-mobile .ant-checkbox-wrapper,
@@ -996,7 +1021,10 @@ select {
   .auth-screen-mobile .ant-input,
   .auth-screen-mobile .ant-input-affix-wrapper,
   .auth-screen-mobile .ant-btn {
-    min-height: 46px;
+    min-height: var(--ant-control-height);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .auth-screen-mobile .ant-row {
@@ -1193,7 +1221,7 @@ select {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
     line-height: 1.6;
     background: var(--surface-hover);
     border-radius: var(--radius);
@@ -1231,8 +1259,8 @@ select {
 .auth-card { box-shadow: 0 8px 32px #0000000d; border: 1px solid var(--border); }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 @media (width < 1024px) {
-  .ant-btn, .ant-select-single, .ant-input-affix-wrapper, .ant-picker, .ant-segmented-item-label { min-height: 44px; }
-  .ant-input { min-height: 42px; }
+  .ant-btn, .ant-select-single, .ant-input-affix-wrapper, .ant-picker, .ant-segmented-item-label { min-height: var(--ant-control-height); display: inline-flex; align-items: center; justify-content: center; }
+  .ant-input { min-height: var(--ant-control-height); }
   .ant-input-affix-wrapper .ant-input { min-height: 0; }
   .mobile-nav-back-button, .mobile-tab-action { min-width: 44px; min-height: 44px; }
 }
@@ -1248,7 +1276,7 @@ select {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    min-height: calc(100dvh - 45px - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    min-height: calc(100dvh - var(--mobile-header-height) - var(--mobile-nav-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     padding: 12px 12px 24px;
   }
 
@@ -1288,7 +1316,7 @@ select {
 
   .mobile-more-brand .ant-typography {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--ant-font-size-lg);
     font-weight: 700;
     line-height: 1.35;
     display: flex;
@@ -1302,7 +1330,7 @@ select {
     margin: 0;
     padding: 1px 7px;
     border-radius: 6px;
-    font-size: 11.5px;
+    font-size: var(--ant-font-size-sm);
     font-weight: 500;
     background: var(--background);
     color: var(--text-secondary);
@@ -1315,7 +1343,7 @@ select {
     align-items: center;
     gap: 6px;
     margin-top: 1px;
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
     color: var(--text-secondary);
     line-height: 1.4;
     font-variant-numeric: lining-nums tabular-nums;
@@ -1343,20 +1371,19 @@ select {
   }
 
   .mobile-more-appearance-card {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-    padding: 10px 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ant-margin-sm);
+    padding: var(--ant-padding);
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
   }
 
-  .mobile-more-row-title {
-    font-size: 13.5px;
+  .mobile-more-row-title,
+  .mobile-more-appearance-card .font-size-setting-heading > span {
+    font-size: var(--ant-font-size);
     font-weight: 600;
     color: var(--text);
     flex-shrink: 0;
@@ -1364,20 +1391,41 @@ select {
 
   .mobile-more-appearance {
     padding: 0;
-    flex: 0 1 auto;
     min-width: 0;
   }
 
-  .mobile-more-appearance .ant-segmented {
-    width: auto;
+  .mobile-more-appearance-card .font-size-setting {
+    margin-top: var(--ant-margin-xs);
+    padding-top: var(--ant-padding);
+    border-top: 1px solid var(--border);
+  }
+
+  .mobile-more-appearance-card .font-size-setting-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ant-margin-sm);
+  }
+
+  .mobile-more-appearance-card .ant-segmented {
+    display: block;
+    width: 100%;
+    padding: var(--ant-padding-xxs);
     background: var(--background);
   }
 
-  .mobile-more-appearance .ant-segmented-item-label {
-    min-height: 34px;
-    line-height: 34px;
-    padding-inline: 11px;
-    font-size: 12.5px;
+  .mobile-more-appearance-card .ant-segmented-group { align-items: stretch; }
+  .mobile-more-appearance-card .ant-segmented-item { flex: 1 1 0; min-width: 0; }
+
+  .mobile-more-appearance-card .ant-segmented-item-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--ant-control-height);
+    height: 100%;
+    line-height: var(--ant-line-height);
+    padding: var(--ant-padding-xs) var(--ant-padding-xxs);
+    white-space: normal;
+    font-size: var(--ant-font-size);
   }
 
   .mobile-more-menu-card {
@@ -1457,14 +1505,14 @@ select {
   }
 
   .mobile-more-item-title {
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     font-weight: 600;
     line-height: 1.3;
     color: var(--text);
   }
 
   .mobile-more-item-sub {
-    font-size: 12px;
+    font-size: var(--ant-font-size-sm);
     line-height: 1.35;
     color: var(--text-secondary);
     overflow: hidden;
@@ -1473,7 +1521,7 @@ select {
   }
 
   .mobile-more-chevron {
-    font-size: 18px;
+    font-size: var(--ant-font-size-lg);
     line-height: 1;
     color: var(--text-secondary);
     flex-shrink: 0;
@@ -1487,7 +1535,7 @@ select {
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--danger);
-    font-size: 14px;
+    font-size: var(--ant-font-size);
     font-weight: 600;
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
     cursor: pointer;

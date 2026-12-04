@@ -682,19 +682,21 @@ export default function Dashboard() {
 
   // 标记已还刷新统计、待办、日程和当期洞察，走势数据快照不重拉（遵循 AGENTS.md）
   const reloadPaid = useCallback(() => {
-    void Promise.allSettled([
+    return Promise.allSettled([
       refreshStats({ freshAfterInFlight: true }),
       refreshWork({ freshAfterInFlight: true }),
       refreshSchedule({ freshAfterInFlight: true }),
       refreshInsightsKeepTrend({ freshAfterInFlight: true }),
     ]).then((results) => {
       if (results.slice(0, 3).some((r) => r.status === 'rejected')) {
-        message.warning('还款已保存，部分数据刷新失败，请在对应模块重试');
+        message.warning('还款已标记，部分数据刷新失败，请在对应模块重试');
       }
+      return results.every(result => result.status === 'fulfilled');
     });
   }, [message, refreshInsightsKeepTrend, refreshSchedule, refreshStats, refreshWork]);
 
-  useDataChanged(() => {
+  useDataChanged((reason) => {
+    if (reason === 'payment') return reloadPaid();
     if (inFlightSavesRef.current === 0 && saveTimerRef.current == null) {
       void refreshConfig({ freshAfterInFlight: true });
     }
