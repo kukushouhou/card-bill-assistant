@@ -1,6 +1,8 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { App, Button, Space } from 'antd';
+import { App, Button, Collapse, Radio, Space } from 'antd';
+import { Button as MobileButton } from 'antd-mobile';
+import SettingSwitch from '../components/SettingSwitch';
 import {
   ExclamationCircleFilled,
   ReloadOutlined,
@@ -228,11 +230,13 @@ function AnnualFeeNoticeBanner({
   acknowledging,
   onView,
   onAcknowledge,
+  isMobile,
 }: {
   notice: AnnualFeeNotice;
   acknowledging: boolean;
   onView: () => void;
   onAcknowledge: () => void;
+  isMobile: boolean;
 }) {
   return (
     <section className="dm-card dm-notice-banner annual-fee-notice" role="status" aria-label="已产生年费">
@@ -249,14 +253,19 @@ function AnnualFeeNoticeBanner({
           <div className="dm-muted-xs">{displayPeriod(notice.period)}账单已入账年费</div>
         </div>
       </div>
-      <Space size={8} className="dm-notice-actions">
+      {isMobile ? (
+        <div className="dm-notice-mobile-actions">
+          <MobileButton block size="small" fill="none" onClick={onView}>查看明细</MobileButton>
+          <MobileButton block size="small" fill="none" color="primary" loading={acknowledging} onClick={onAcknowledge}>确认这笔年费</MobileButton>
+        </div>
+      ) : <Space size={8} className="dm-notice-actions">
         <Button size="small" onClick={onView}>
           查看明细
         </Button>
         <Button size="small" type="primary" loading={acknowledging} onClick={onAcknowledge}>
           确认这笔年费
         </Button>
-      </Space>
+      </Space>}
     </section>
   );
 }
@@ -267,12 +276,14 @@ function PreAnnualFeeBanner({
   onOpenCard,
   onHandleSingle,
   onOpenModal,
+  isMobile,
 }: {
   items: PreAnnualFeeItem[];
   busyCardId: number | null;
   onOpenCard: (cardId: number) => void;
   onHandleSingle: (item: PreAnnualFeeItem) => void;
   onOpenModal: () => void;
+  isMobile: boolean;
 }) {
   const unhandled = items.filter((item) => !item.handled);
   if (unhandled.length === 0) return null;
@@ -308,7 +319,14 @@ function PreAnnualFeeBanner({
           </div>
         </div>
       </div>
-      <div className="dm-notice-actions">
+      {isMobile ? (
+        <div className="dm-notice-mobile-actions">
+          {unhandled.length === 1 ? <>
+            <MobileButton block size="small" fill="none" onClick={() => onOpenCard(first.cardId)}>查看卡片</MobileButton>
+            <MobileButton block size="small" fill="none" color="primary" loading={busyCardId === first.cardId} onClick={() => onHandleSingle(first)}>已处理</MobileButton>
+          </> : <MobileButton block size="small" fill="none" color="primary" onClick={onOpenModal}>逐张处理 ({unhandled.length} 张)</MobileButton>}
+        </div>
+      ) : <div className="dm-notice-actions">
         {unhandled.length === 1 ? (
           <Space size={8}>
             <Button size="small" onClick={() => onOpenCard(first.cardId)}>
@@ -327,7 +345,7 @@ function PreAnnualFeeBanner({
             逐张处理 ({unhandled.length} 张) ›
           </button>
         )}
-      </div>
+      </div>}
     </section>
   );
 }
@@ -1056,7 +1074,7 @@ export default function Dashboard() {
         draggable={!isMobile}
         onPointerDownCapture={(e) => {
           const target = e.target as HTMLElement | null;
-          if (target?.closest('.dm-edit-head') && !target.closest('button, select, input, a')) {
+          if (target?.closest('.dm-edit-head') && !target.closest('button, select, input, a, label, [role="radio"], [role="switch"]')) {
             dragAllowedModRef.current = mod.id;
           } else {
             dragAllowedModRef.current = null;
@@ -1083,82 +1101,48 @@ export default function Dashboard() {
         }}
         className={`dm-edit-shell${effectiveLayout === 'equal' ? ' is-equal' : ''}`}
       >
-        <div className="dm-edit-head">
-          <div className="dm-edit-head-left">
+        <Collapse
+          ghost
+          destroyOnHidden
+          className="dm-settings-collapse"
+          expandIconPlacement="end"
+          activeKey={drawerOpen ? [mod.id] : []}
+          onChange={(keys) => setOpenDrawers((prev) => ({ ...prev, [mod.id]: keys.includes(mod.id) }))}
+          classNames={{ header: 'dm-edit-head' }}
+          styles={{ body: { padding: 0 } }}
+          items={[{
+            key: mod.id,
+            label: (<div className="dm-edit-head-left">
             {!isMobile && (
               <span className="dm-drag-handle" title="拖拽排序">
                 ⋮⋮
               </span>
             )}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={mod.visible}
-              aria-label={`显示${DASHBOARD_MODULE_META[mod.id].name}`}
+            <SettingSwitch
+              checked={mod.visible}
+              size="small"
+              aria-label={"显示" + DASHBOARD_MODULE_META[mod.id].name}
               disabled={lockLastVisible}
               title={lockLastVisible ? '至少保留 1 个模块' : undefined}
-              className={`dm-switch${mod.visible ? ' is-on' : ''}`}
-              onClick={() => patchModule(mod.id, { visible: !mod.visible })}
+              onClick={(_, event) => event.stopPropagation()}
+              onChange={(visible) => patchModule(mod.id, { visible })}
             />
-            <strong className="dm-edit-mod-name">{DASHBOARD_MODULE_META[mod.id].name}</strong>
-          </div>
-
-          <div className="dm-edit-head-right">
-            <button
-              type="button"
-              className="dm-mini-btn"
-              onClick={() => setOpenDrawers((prev) => ({ ...prev, [mod.id]: !prev[mod.id] }))}
-            >
-              {drawerOpen ? '收起 ▴' : '设置 ▾'}
-            </button>
-
+            <strong className="dm-edit-mod-name">{DASHBOARD_MODULE_META[mod.id].name}</strong><span className="dm-muted-xs">{drawerOpen ? '收起' : '设置'}</span>
+          </div>),
+            extra: (<div className="dm-edit-head-right" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
             {!isMobile && effectiveLayout !== 'single' && (
               effectiveLayout === 'asymmetric' ? (
-                <div className="dm-seg-group">
-                  <button
-                    type="button"
-                    aria-pressed={mod.slot === 'main'}
-                    className={`dm-seg-btn is-xs${mod.slot === 'main' ? ' is-on' : ''}`}
-                    onClick={() => patchModule(mod.id, { slot: 'main' })}
-                  >
-                    主栏
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mod.slot === 'side'}
-                    className={`dm-seg-btn is-xs${mod.slot === 'side' ? ' is-on' : ''}`}
-                    onClick={() => patchModule(mod.id, { slot: 'side' })}
-                  >
-                    辅栏
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mod.slot === 'full'}
-                    className={`dm-seg-btn is-xs${mod.slot === 'full' ? ' is-on' : ''}`}
-                    onClick={() => patchModule(mod.id, { slot: 'full' })}
-                  >
-                    通栏
-                  </button>
-                </div>
+                <Radio.Group name={"dashboard-module-" + mod.id + "-模块位置"} className="dm-choice-group" aria-label="模块位置" size="small" optionType="button" buttonStyle="solid"
+                  value={mod.slot}
+                  options={[{ value: 'main', label: "主栏" }, { value: 'side', label: "辅栏" }, { value: 'full', label: "通栏" }]}
+                  onChange={(event) => patchModule(mod.id, { slot: event.target.value })}
+                />
               ) : (
-                <div className="dm-seg-group">
-                  <button
-                    type="button"
-                    aria-pressed={mod.span === '1'}
-                    className={`dm-seg-btn is-xs${mod.span === '1' ? ' is-on' : ''}`}
-                    onClick={() => patchModule(mod.id, { span: '1' })}
-                  >
-                    单列
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mod.span === 'full'}
-                    className={`dm-seg-btn is-xs${mod.span === 'full' ? ' is-on' : ''}`}
-                    onClick={() => patchModule(mod.id, { span: 'full' })}
-                  >
-                    通栏
-                  </button>
-                </div>
+                <Radio.Group name={"dashboard-module-" + mod.id + "-模块宽度"} className="dm-choice-group" aria-label="模块宽度" size="small" optionType="button" buttonStyle="solid"
+                  value={mod.span}
+                  options={[{ value: '1', label: "单列" }, { value: 'full', label: "通栏" }]}
+                  onChange={(event) => patchModule(mod.id, { span: event.target.value })}
+                />
               )
             )}
 
@@ -1180,18 +1164,10 @@ export default function Dashboard() {
             >
               ↓
             </button>
-          </div>
-        </div>
-
-        {drawerOpen && (
-          <DashboardModuleOptionsDrawer
-            mod={mod}
-            isMobile={isMobile}
-            compactCol={compactCol}
-            isBottomFull={isBottomFull}
-            onPatch={(patch) => patchModule(mod.id, patch)}
-          />
-        )}
+          </div>),
+            children: <DashboardModuleOptionsDrawer mod={mod} isMobile={isMobile} compactCol={compactCol} isBottomFull={isBottomFull} onPatch={(patch) => patchModule(mod.id, patch)} />,
+          }]}
+        />
 
         <div className={`dm-edit-live-body${isHeroPadded ? ' is-hero-padded' : ''}`}>
           <DashboardModuleView mod={mod} ctx={ctx} />
@@ -1376,175 +1352,67 @@ export default function Dashboard() {
         </Button>
       </div>
 
-      <div className={`dm-preset-grid${isMobile ? ' is-mobile' : ''}`} role="radiogroup" aria-label="首页模板">
-        {DASHBOARD_PRESETS.map((preset, idx) => {
-          const active = deviceConfig.activePreset === preset.id;
-          const tabStop = active || (deviceConfig.activePreset === 'custom' && idx === 0);
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              tabIndex={tabStop ? 0 : -1}
-              className={`dm-preset-card${active ? ' is-active' : ''}`}
-              onClick={() => handleSelectPreset(preset.id)}
-              onKeyDown={(e) => {
-                let nextIdx = -1;
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                  nextIdx = (idx + 1) % DASHBOARD_PRESETS.length;
-                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                  nextIdx = (idx - 1 + DASHBOARD_PRESETS.length) % DASHBOARD_PRESETS.length;
-                }
-                if (nextIdx >= 0) {
-                  e.preventDefault();
-                  const nextPreset = DASHBOARD_PRESETS[nextIdx]!;
-                  handleSelectPreset(nextPreset.id);
-                  const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button[role="radio"]');
-                  radios?.[nextIdx]?.focus();
-                }
-              }}
-            >
-              <PresetThumbSvg presetId={preset.id} isMobile={isMobile} />
-              <div className="dm-preset-meta">
-                <strong>{preset.title}</strong>
-                <span>{preset.tag}</span>
-              </div>
-            </button>
-          );
-        })}
+      <Radio.Group
+        className={"dm-preset-grid" + (isMobile ? ' is-mobile' : '')}
+        aria-label="首页模板"
+        name="dashboard-preset"
+        value={deviceConfig.activePreset}
+        onChange={(event) => handleSelectPreset(event.target.value)}
+        >
+        {DASHBOARD_PRESETS.map((preset) => (
+        <Radio.Button key={preset.id} value={preset.id} className="dm-preset-card">
+        <PresetThumbSvg presetId={preset.id} isMobile={isMobile} />
+        <div className="dm-preset-meta"><strong>{preset.title}</strong><span>{preset.tag}</span></div>
+        </Radio.Button>
+        ))}
         {deviceConfig.activePreset === 'custom' && (
-          <div
-            role="status"
-            aria-label={`当前为自定义布局，已启用 ${visibleModules.length}/8 模块`}
-            className="dm-preset-card is-active is-custom-badge"
-          >
-            <PresetThumbSvg presetId="custom" isMobile={isMobile} />
-            <div className="dm-preset-meta">
-              <strong>自定义</strong>
-              <span>{visibleModules.length}/8 模块</span>
-            </div>
-          </div>
+        <div role="status" aria-label={"当前为自定义布局，已启用 " + visibleModules.length + "/8 模块"} className="dm-preset-card is-active is-custom-badge">
+        <PresetThumbSvg presetId="custom" isMobile={isMobile} />
+        <div className="dm-preset-meta"><strong>自定义</strong><span>{visibleModules.length}/8 模块</span></div>
+        </div>
         )}
-      </div>
+        </Radio.Group>
 
-      <div className="dm-global-custom-rows">
+        <div className="dm-global-custom-rows">
         {!isMobile && (
-          <>
-            <div className="dm-opt-row">
-              <span className="dm-opt-label">排列：</span>
-              <div className="dm-seg-group">
-                {LAYOUT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={deviceConfig.layoutMode === opt.value}
-                    className={`dm-seg-btn dm-seg-icon-btn${deviceConfig.layoutMode === opt.value ? ' is-on' : ''}`}
-                    onClick={() => mutateDeviceConfig((prev) => ({ ...prev, layoutMode: opt.value }))}
-                  >
-                    <LayoutMiniSvg mode={opt.value} />
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+        <>
+        <div className="dm-opt-row">
+        <span className="dm-opt-label">排列：</span>
+        <Radio.Group name="dashboard-global-排列" className="dm-choice-group" aria-label="排列" size="small" optionType="button" buttonStyle="solid"
+        value={deviceConfig.layoutMode}
+        options={LAYOUT_OPTIONS.map((opt) => ({ value: opt.value, label: <><LayoutMiniSvg mode={opt.value} />{opt.label}</> }))}
+        onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, layoutMode: event.target.value }))}
+      />
               {deviceConfig.layoutMode === 'equal' && (
-                <div className="dm-seg-group">
-                  <button
-                    type="button"
-                    aria-pressed={deviceConfig.equalCols === 2}
-                    className={`dm-seg-btn${deviceConfig.equalCols === 2 ? ' is-on' : ''}`}
-                    onClick={() => mutateDeviceConfig((prev) => ({ ...prev, equalCols: 2 }))}
-                  >
-                    2列
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={deviceConfig.equalCols === 3}
-                    className={`dm-seg-btn${deviceConfig.equalCols === 3 ? ' is-on' : ''}`}
-                    onClick={() => mutateDeviceConfig((prev) => ({ ...prev, equalCols: 3 }))}
-                  >
-                    3列
-                  </button>
-                </div>
+                <Radio.Group name="dashboard-global-列数" className="dm-choice-group" aria-label="列数" size="small" optionType="button" buttonStyle="solid"
+                  value={deviceConfig.equalCols}
+                  options={[{ value: 2, label: "2列" }, { value: 3, label: "3列" }]}
+                  onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, equalCols: event.target.value }))}
+                />
               )}
             </div>
 
             <div className="dm-opt-row">
               <span className="dm-opt-label">宽度：</span>
-              <div className="dm-seg-group">
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.containerWidth === 'fluid'}
-                  className={`dm-seg-btn${deviceConfig.containerWidth === 'fluid' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, containerWidth: 'fluid' }))}
-                >
-                  全宽
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.containerWidth === 'centered'}
-                  className={`dm-seg-btn${deviceConfig.containerWidth === 'centered' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, containerWidth: 'centered' }))}
-                >
-                  居中
-                </button>
-              </div>
+              <Radio.Group name="dashboard-global-页面宽度" className="dm-choice-group" aria-label="页面宽度" size="small" optionType="button" buttonStyle="solid"
+                value={deviceConfig.containerWidth}
+                options={[{ value: 'fluid', label: "全宽" }, { value: 'centered', label: "居中" }]}
+                onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, containerWidth: event.target.value }))}
+              />
 
               <span className="dm-opt-label">间距：</span>
-              <div className="dm-seg-group">
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.density === 'compact'}
-                  className={`dm-seg-btn${deviceConfig.density === 'compact' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, density: 'compact' }))}
-                >
-                  紧凑
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.density === 'standard'}
-                  className={`dm-seg-btn${deviceConfig.density === 'standard' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, density: 'standard' }))}
-                >
-                  标准
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.density === 'relaxed'}
-                  className={`dm-seg-btn${deviceConfig.density === 'relaxed' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, density: 'relaxed' }))}
-                >
-                  宽松
-                </button>
-              </div>
+              <Radio.Group name="dashboard-global-内容间距" className="dm-choice-group" aria-label="内容间距" size="small" optionType="button" buttonStyle="solid"
+                value={deviceConfig.density}
+                options={[{ value: 'compact', label: "紧凑" }, { value: 'standard', label: "标准" }, { value: 'relaxed', label: "宽松" }]}
+                onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, density: event.target.value }))}
+              />
 
               <span className="dm-opt-label">逾期标：</span>
-              <div className="dm-seg-group">
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.overduePill === 'light'}
-                  className={`dm-seg-btn${deviceConfig.overduePill === 'light' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, overduePill: 'light' }))}
-                >
-                  白底红字
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.overduePill === 'dot'}
-                  className={`dm-seg-btn${deviceConfig.overduePill === 'dot' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, overduePill: 'dot' }))}
-                >
-                  红点
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={deviceConfig.overduePill === 'solid'}
-                  className={`dm-seg-btn${deviceConfig.overduePill === 'solid' ? ' is-on' : ''}`}
-                  onClick={() => mutateDeviceConfig((prev) => ({ ...prev, overduePill: 'solid' }))}
-                >
-                  红底
-                </button>
-              </div>
+              <Radio.Group name="dashboard-global-逾期标记" className="dm-choice-group" aria-label="逾期标记" size="small" optionType="button" buttonStyle="solid"
+                value={deviceConfig.overduePill}
+                options={[{ value: 'light', label: "白底红字" }, { value: 'dot', label: "红点" }, { value: 'solid', label: "红底" }]}
+                onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, overduePill: event.target.value }))}
+              />
             </div>
           </>
         )}
@@ -1552,59 +1420,17 @@ export default function Dashboard() {
         {isMobile && (
           <div className="dm-opt-row">
             <span className="dm-opt-label">间距：</span>
-            <div className="dm-seg-group">
-              <button
-                type="button"
-                aria-pressed={deviceConfig.density === 'compact'}
-                className={`dm-seg-btn${deviceConfig.density === 'compact' ? ' is-on' : ''}`}
-                onClick={() => mutateDeviceConfig((prev) => ({ ...prev, density: 'compact' }))}
-              >
-                紧凑
-              </button>
-              <button
-                type="button"
-                aria-pressed={deviceConfig.density === 'standard'}
-                className={`dm-seg-btn${deviceConfig.density === 'standard' ? ' is-on' : ''}`}
-                onClick={() => mutateDeviceConfig((prev) => ({ ...prev, density: 'standard' }))}
-              >
-                标准
-              </button>
-              <button
-                type="button"
-                aria-pressed={deviceConfig.density === 'relaxed'}
-                className={`dm-seg-btn${deviceConfig.density === 'relaxed' ? ' is-on' : ''}`}
-                onClick={() => mutateDeviceConfig((prev) => ({ ...prev, density: 'relaxed' }))}
-              >
-                宽松
-              </button>
-            </div>
+            <Radio.Group name="dashboard-global-内容间距" className="dm-choice-group" aria-label="内容间距" size="small" optionType="button" buttonStyle="solid"
+              value={deviceConfig.density}
+              options={[{ value: 'compact', label: "紧凑" }, { value: 'standard', label: "标准" }, { value: 'relaxed', label: "宽松" }]}
+              onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, density: event.target.value }))}
+            />
             <span className="dm-opt-label">逾期标：</span>
-            <div className="dm-seg-group">
-              <button
-                type="button"
-                aria-pressed={deviceConfig.overduePill === 'light'}
-                className={`dm-seg-btn${deviceConfig.overduePill === 'light' ? ' is-on' : ''}`}
-                onClick={() => mutateDeviceConfig((prev) => ({ ...prev, overduePill: 'light' }))}
-              >
-                白底红字
-              </button>
-              <button
-                type="button"
-                aria-pressed={deviceConfig.overduePill === 'dot'}
-                className={`dm-seg-btn${deviceConfig.overduePill === 'dot' ? ' is-on' : ''}`}
-                onClick={() => mutateDeviceConfig((prev) => ({ ...prev, overduePill: 'dot' }))}
-              >
-                红点
-              </button>
-              <button
-                type="button"
-                aria-pressed={deviceConfig.overduePill === 'solid'}
-                className={`dm-seg-btn${deviceConfig.overduePill === 'solid' ? ' is-on' : ''}`}
-                onClick={() => mutateDeviceConfig((prev) => ({ ...prev, overduePill: 'solid' }))}
-              >
-                红底
-              </button>
-            </div>
+            <Radio.Group name="dashboard-global-逾期标记" className="dm-choice-group" aria-label="逾期标记" size="small" optionType="button" buttonStyle="solid"
+              value={deviceConfig.overduePill}
+              options={[{ value: 'light', label: "白底红字" }, { value: 'dot', label: "红点" }, { value: 'solid', label: "红底" }]}
+              onChange={(event) => mutateDeviceConfig((prev) => ({ ...prev, overduePill: event.target.value }))}
+            />
           </div>
         )}
 
@@ -1644,24 +1470,11 @@ export default function Dashboard() {
       className={`dm-canvas density-${deviceConfig.density}${!isMobile && deviceConfig.containerWidth === 'centered' ? ' is-centered' : ''}`}
       style={{ gap: gapPx }}
     >
-      {isMobile && (
-        <div className="dm-mob-topbar">
-          <span className="dm-muted-xs dm-tabular">{toShanghaiYmd(new Date()).slice(5, 10)}</span>
-          <button
-            type="button"
-            data-tour-id="tour-customize"
-            className="dm-mob-custom-trigger"
-            onClick={() => (customizing ? finishCustomizing() : setCustomizing(true))}
-          >
-            {customizing ? '✓ 完成' : '自定义'}
-          </button>
-        </div>
-      )}
-
       {globalCustomizePanel}
 
       {feeNotice && (
         <AnnualFeeNoticeBanner
+          isMobile={isMobile}
           notice={feeNotice}
           acknowledging={annualFeeAcknowledging}
           onAcknowledge={() => void acknowledgeAnnualFeeNotice(feeNotice)}
@@ -1671,6 +1484,7 @@ export default function Dashboard() {
 
       {preFees.length > 0 && (
         <PreAnnualFeeBanner
+          isMobile={isMobile}
           items={preFees}
           busyCardId={busyFeeCardId}
           onOpenCard={(cardId) => navigate('/cards', { state: { mobileCardId: cardId } })}
@@ -1687,6 +1501,12 @@ export default function Dashboard() {
     <>
       <Page
         title="仪表盘"
+        mobileHeader={{
+          leadingText: toShanghaiYmd(new Date()).slice(5, 10),
+          actionLabel: customizing ? '完成' : '自定义',
+          tourId: 'tour-customize',
+          onAction: () => (customizing ? finishCustomizing() : setCustomizing(true)),
+        }}
         className={isMobile ? 'dashboard-page mobile-dashboard' : 'dashboard-page'}
         extra={
           <Space wrap>

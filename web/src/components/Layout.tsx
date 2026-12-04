@@ -5,8 +5,10 @@ import { BillDetailsProvider } from './BillDetailsProvider';
 import { useSourceScroll } from '../lib/useSourceScroll';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -14,7 +16,7 @@ import {
 } from 'react';
 import { useNavigate, useLocation, Outlet } from 'react-router';
 import { Menu, Typography, Button, App } from 'antd';
-import { TabBar } from 'antd-mobile';
+import { NavBar, TabBar } from 'antd-mobile';
 import {
   DashboardOutlined,
   CreditCardOutlined,
@@ -38,6 +40,7 @@ import {
   MobileShellContext,
   type MobileFlowMeta,
   type MobileFlowNavigationOptions,
+  type MobilePageHeader,
 } from './MobilePrimitives';
 
 export const APP_MENU = [
@@ -95,6 +98,11 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
   const { isMobile } = useResponsive();
   const historyGate = useHistoryGate();
   const [flow, setFlow] = useState<MobileFlowMeta | null>(null);
+  const [pageHeader, setPageHeader] = useState<MobilePageHeader | null>(null);
+  const registerHeader = useCallback((header: MobilePageHeader) => {
+    setPageHeader(header);
+    return () => setPageHeader((current) => current?.id === header.id ? null : current);
+  }, []);
   const flowRegistry = useRef(new Map<string, MobileFlowMeta>());
   const navigationIdentity = `${location.key}|${location.pathname}|${location.search}`;
   const navigationIdentityRef = useRef(navigationIdentity);
@@ -507,8 +515,8 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
   }, [navigate]);
 
   const mobileShellValue = useMemo(
-    () => ({ flow, registerFlow, navigateFromFlow }),
-    [flow, navigateFromFlow, registerFlow],
+    () => ({ flow, registerFlow, navigateFromFlow, registerHeader }),
+    [flow, navigateFromFlow, registerFlow, registerHeader],
   );
 
   const logout = async () => {
@@ -614,6 +622,8 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
     navigate('/email', { state: { showHistoryProgress: true } });
   };
 
+  const visiblePageHeader = !flow && !moreOpen && pageHeader?.pathname === location.pathname ? pageHeader : null;
+
   return (
     <MobileShellContext.Provider value={mobileShellValue}>
       <NavigationGuard />
@@ -621,33 +631,24 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
       <div className={`app-shell ${isMobile ? 'app-shell-mobile' : 'app-shell-desktop'}`}><SkinDecorations slot="background" />
         {isMobile ? (
           <header className="mobile-app-header" data-skin-slot="header"><SkinDecorations slot="header" />
-            {flow || (!moreOpen && selected === '/transactions') ? (
-              <div className="mobile-flow-nav">
-                <Button
-                  type="text"
-                  className="mobile-nav-back-button"
-                  icon={<LeftOutlined />}
-                  aria-label="返回"
-                  onClick={flow?.onBack ?? returnToSource}
-                />
-                <div className="mobile-flow-nav-title">{flow?.title ?? '账单明细'}</div>
-                <span aria-hidden="true" />
-              </div>
-            ) : (
-              <div
-                style={{
-                  minHeight: 45,
-                  paddingInline: 56,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Typography.Text strong ellipsis>
-                  {moreOpen ? '更多' : routeTitle(location.pathname)}
-                </Typography.Text>
-              </div>
-            )}
+            <NavBar
+              left={visiblePageHeader && <span className="mobile-header-date">{visiblePageHeader.leadingText}</span>}
+              right={visiblePageHeader && (
+                <Button type="text" size="small" className="mobile-header-action"
+                  data-tour-id={visiblePageHeader.tourId} onClick={visiblePageHeader.onAction}>
+                  {visiblePageHeader.actionLabel}
+                </Button>
+              )}
+              backIcon={false}
+              back={flow || (!moreOpen && selected === '/transactions')
+                ? <Button type="text" className="mobile-nav-back-button" icon={<LeftOutlined />} aria-label="返回" />
+                : null}
+              onBack={flow?.onBack ?? returnToSource}
+            >
+              <Typography.Text strong ellipsis>
+                {flow?.title ?? (moreOpen ? '更多' : routeTitle(location.pathname))}
+              </Typography.Text>
+            </NavBar>
           </header>
         ) : (
           <header className="desktop-app-header" data-skin-slot="header">
@@ -879,16 +880,33 @@ export function Page({
   title,
   extra,
   mobileExtra,
+  mobileHeader,
   children,
   className,
 }: {
   title: string;
   extra?: ReactNode;
   mobileExtra?: ReactNode;
+  mobileHeader?: Omit<MobilePageHeader, 'id' | 'pathname'>;
   children: ReactNode;
   className?: string;
 }) {
   const { isMobile } = useResponsive();
+  const { pathname } = useLocation();
+  const headerId = useId();
+  const registerHeader = useContext(MobileShellContext)?.registerHeader;
+  const actionRef = useRef(mobileHeader?.onAction);
+  actionRef.current = mobileHeader?.onAction;
+  const onHeaderAction = useCallback(() => actionRef.current?.(), []);
+  const hasHeader = mobileHeader != null;
+  const leadingText = mobileHeader?.leadingText ?? '';
+  const actionLabel = mobileHeader?.actionLabel ?? '';
+  const tourId = mobileHeader?.tourId;
+  // 标题栏复用壳层 NavBar；只同步文案变化，动作始终调用页面当前回调。
+  useLayoutEffect(() => {
+    if (!isMobile || !hasHeader || !registerHeader) return;
+    return registerHeader({ id: headerId, pathname, leadingText, actionLabel, tourId, onAction: onHeaderAction });
+  }, [isMobile, hasHeader, registerHeader, headerId, pathname, leadingText, actionLabel, tourId, onHeaderAction]);
   return (
     <div className={`page ${isMobile ? 'page-mobile' : 'page-desktop'} ${className ?? ''}`.trim()}>
       {!isMobile && (

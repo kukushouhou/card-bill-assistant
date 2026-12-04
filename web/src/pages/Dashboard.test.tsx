@@ -1,4 +1,5 @@
 import { App } from 'antd';
+import { useCallback, useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,7 @@ import type {
   DashboardTourTipKey,
 } from '../api/types';
 import { buildDeviceConfigFromPresetClient, createDefaultDashboardBundleClient } from '../lib/dashboardConfig';
-import { MobileShellContext } from '../components/MobilePrimitives';
+import { MobileShellContext, type MobilePageHeader } from '../components/MobilePrimitives';
 import Dashboard from './Dashboard';
 
 const apiMocks = vi.hoisted(() => ({
@@ -72,6 +73,19 @@ vi.mock('../components/TrendChart', () => ({
     </div>
   ),
 }));
+
+vi.mock('../components/DashboardCharts', () => ({
+  DashboardColumnChart: () => <div data-testid="mock-column-chart" />,
+  DashboardDonutChart: () => <div data-testid="mock-donut-chart" />,
+}));
+
+async function findDashboardTour() {
+  return waitFor(() => {
+    const tour = document.querySelector<HTMLElement>('.ant-tour.dashboard-tour');
+    expect(tour).not.toBeNull();
+    return tour!;
+  });
+}
 
 vi.mock('../components/MobilePrimitives', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../components/MobilePrimitives')>();
@@ -188,17 +202,26 @@ const sampleInsights: DashboardInsights = {
 
 const ALL_SEEN: DashboardTourTipKey[] = ['pc_custom', 'mob_custom', 'bills', 'txs', 'mob_more', 'cards'];
 
-function renderDashboardWithNavAnchors() {
-  return render(
-    <MemoryRouter>
-      <App>
+function DashboardTestShell() {
+  const [header, setHeader] = useState<MobilePageHeader | null>(null);
+  const registerHeader = useCallback((next: MobilePageHeader) => {
+    setHeader(next);
+    return () => setHeader((current) => current?.id === next.id ? null : current);
+  }, []);
+  return (
         <MobileShellContext.Provider
           value={{
             flow: null,
             registerFlow: () => () => undefined,
             navigateFromFlow: () => undefined,
+            registerHeader,
           }}
         >
+          {header && <nav data-testid="mobile-page-header" aria-label="手机标题栏">
+            <span>{header.leadingText}</span>
+            <span>仪表盘</span>
+            <button data-tour-id={header.tourId} onClick={header.onAction}>{header.actionLabel}</button>
+          </nav>}
           {/* 模拟侧边栏/底栏导航锚点以测试跨端去重引导 */}
           <nav aria-label="测试导航锚点">
             <span data-tour-id="tour-bills">账单中心</span>
@@ -208,9 +231,11 @@ function renderDashboardWithNavAnchors() {
           </nav>
           <Dashboard />
         </MobileShellContext.Provider>
-      </App>
-    </MemoryRouter>,
   );
+}
+
+function renderDashboardWithNavAnchors() {
+  return render(<MemoryRouter><App><DashboardTestShell /></App></MemoryRouter>);
 }
 
 describe('多布局模块化仪表盘与跨端独立配置', () => {
@@ -289,8 +314,8 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     expect(screen.getByRole('region', { name: '卡片档案与同步健康' })).toBeTruthy();
     expect(screen.getByTestId('mock-trend-chart').textContent).toBe('CNY:2');
     const trendRegion = screen.getByRole('region', { name: '月度账单趋势' });
-    expect(within(trendRegion).getByRole('button', { name: '折线' }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(trendRegion).getByRole('button', { name: '柱状' }).getAttribute('aria-pressed')).toBe('false');
+    await waitFor(() => expect((within(trendRegion).getByRole('radio', { name: '折线' }) as HTMLInputElement).checked).toBe(true));
+    expect((within(trendRegion).getByRole('radio', { name: '柱状' }) as HTMLInputElement).checked).toBe(false);
     expect(trendRegion.textContent).toContain('9月');
     expect(trendRegion.textContent).toContain('最高(9月)');
     expect(trendRegion.textContent).toContain('最低(8月)');
@@ -313,7 +338,7 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     expect(within(presetGroup).queryByText('自定义')).toBeNull();
 
     // 手动将排列改为「三列瀑布」后，预设自动转为「自定义」
-    fireEvent.click(screen.getByRole('button', { name: '三列瀑布' }));
+    fireEvent.click(screen.getByRole('radio', { name: '三列瀑布' }));
     expect(within(presetGroup).getByText('自定义')).toBeTruthy();
 
     const customPanel = screen.getByRole('region', { name: '首页模板与布局设置' });
@@ -328,11 +353,25 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     expect(payload.mobile).toBeUndefined();
   });
 
+  it('手机日期和自定义进入标题栏，标题栏动作能进入并结束定制', async () => {
+    responsiveMocks.isMobile = true;
+    renderDashboardWithNavAnchors();
+    await screen.findByText('当前待还');
+    const header = await screen.findByRole('navigation', { name: '手机标题栏' });
+    expect(within(header).getByText(/^\d{2}-\d{2}$/)).toBeTruthy();
+    expect(document.querySelector('.dm-mob-topbar')).toBeNull();
+    fireEvent.click(within(header).getByRole('button', { name: '自定义' }));
+    expect(await screen.findByRole('region', { name: '首页模板与布局设置' })).toBeTruthy();
+    fireEvent.click(within(header).getByRole('button', { name: '完成' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '首页模板与布局设置' })).toBeNull());
+    expect(within(header).getByRole('button', { name: '自定义' })).toBeTruthy();
+  });
+
   it('首次进入电脑端按高频顺序引导 4 步；完成后首次进入手机端仅去重提示 2 步', async () => {
     savedBundle.seenTips = [];
     const { unmount } = renderDashboardWithNavAnchors();
 
-    const tour = await screen.findByTestId('dashboard-tour');
+    const tour = await findDashboardTour();
     expect(within(tour).getByTestId('dashboard-tour-step').textContent).toBe('1 / 4');
     expect(within(tour).getByText('自定义电脑端首页')).toBeTruthy();
 
@@ -348,8 +387,8 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     expect(within(tour).getByTestId('dashboard-tour-step').textContent).toBe('4 / 4');
     expect(within(tour).getByText('卡片管理')).toBeTruthy();
 
-    fireEvent.click(within(tour).getByRole('button', { name: '完成' }));
-    await waitFor(() => expect(screen.queryByTestId('dashboard-tour')).toBeNull());
+    fireEvent.click(within(tour).getByRole('button', { name: /完\s*成/ }));
+    await waitFor(() => expect(document.querySelector('.ant-tour.dashboard-tour')).toBeNull());
     unmount();
 
     // 模拟电脑端已完成引导，首次在手机端打开：仅提示「手机端独立首页」与「更多功能」共 2 步
@@ -357,7 +396,7 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     savedBundle.seenTips = ['pc_custom', 'bills', 'txs', 'cards'];
     renderDashboardWithNavAnchors();
 
-    const mobTour = await screen.findByTestId('dashboard-tour');
+    const mobTour = await findDashboardTour();
     expect(within(mobTour).getByTestId('dashboard-tour-step').textContent).toBe('1 / 2');
     expect(within(mobTour).getByText('手机端独立首页')).toBeTruthy();
     expect(mobTour.textContent).toContain('不会影响电脑端布局');
@@ -726,10 +765,10 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     fireEvent.click(screen.getByRole('button', { name: /自定义/ }));
     fireEvent.click(within(screen.getByRole('radiogroup', { name: '首页模板' })).getByRole('radio', { name: /还款优先/ }));
     const liveUnpaidCard = () => screen.getByRole('region', { name: '待还与待办' }).closest('.dm-edit-shell') as HTMLElement;
-    fireEvent.click(within(liveUnpaidCard()).getByRole('button', { name: '通栏' }));
+    fireEvent.click(within(liveUnpaidCard()).getByRole('radio', { name: '通栏' }));
     fireEvent.click(within(liveUnpaidCard()).getByRole('button', { name: '下移待还与待办' }));
     fireEvent.click(within(liveUnpaidCard()).getByRole('button', { name: /设置/ }));
-    const infBtn = within(liveUnpaidCard()).getByRole('button', { name: '底部无限流' }) as HTMLButtonElement;
+    const infBtn = within(liveUnpaidCard()).getByRole('radio', { name: '底部无限流' }) as HTMLButtonElement;
     expect(infBtn.disabled).toBe(false);
   });
 
@@ -954,14 +993,14 @@ describe('多布局模块化仪表盘与跨端独立配置', () => {
     // 切到柱状图后点击首页刷新，再切回折线图时应自动重拉折线趋势接口
     const trendRegion = screen.getByRole('region', { name: '月度账单趋势' });
     const initialLineCalls = apiMocks.get.mock.calls.filter((c) => String(c[0]).startsWith('/api/bills/trend')).length;
-    fireEvent.click(within(trendRegion).getByRole('button', { name: '柱状' }));
+    fireEvent.click(within(trendRegion).getByRole('radio', { name: '柱状' }));
     fireEvent.click(screen.getByRole('button', { name: /刷\s*新/ }));
     await waitFor(() =>
       expect(apiMocks.get.mock.calls.filter((c) => c[0] === '/api/dashboard/insights').length).toBeGreaterThanOrEqual(2),
     );
     expect(apiMocks.get.mock.calls.filter((c) => String(c[0]).startsWith('/api/bills/trend')).length).toBe(initialLineCalls);
 
-    fireEvent.click(within(trendRegion).getByRole('button', { name: '折线' }));
+    fireEvent.click(within(trendRegion).getByRole('radio', { name: '折线' }));
     await waitFor(() =>
       expect(apiMocks.get.mock.calls.filter((c) => String(c[0]).startsWith('/api/bills/trend')).length).toBe(initialLineCalls + 1),
     );

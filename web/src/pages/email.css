@@ -117,16 +117,16 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.email-resync-scope-card:hover:not(:disabled) {
+.email-resync-scope-card:hover:not(.ant-radio-button-wrapper-disabled) {
   border-color: var(--primary);
 }
 
-.email-resync-scope-card:disabled {
+.email-resync-scope-card.ant-radio-button-wrapper-disabled {
   cursor: not-allowed;
   opacity: 0.65;
 }
 
-.email-resync-scope-card.is-selected {
+.email-resync-scope-card.ant-radio-button-wrapper-checked {
   border-color: var(--primary);
   background: var(--primary-soft);
 }
@@ -151,3 +151,8 @@
   color: var(--text-secondary);
   margin: 0;
 }
+
+.email-resync-scope-grid.ant-radio-group { display: grid; width: 100%; }
+.email-resync-scope-card.ant-radio-button-wrapper { display: block; height: auto; white-space: normal; line-height: 1.45; border-inline-start-width: 1px; }
+.email-resync-scope-card.ant-radio-button-wrapper::before { display: none; }
+.email-resync-scope-card.ant-radio-button-wrapper > span:last-child { display: grid; gap: 4px; }

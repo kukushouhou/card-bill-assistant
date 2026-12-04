@@ -150,9 +150,9 @@ describe('整批确认升级选择', () => {
     const current = plan([task('abc', '补齐农行历史账单')]);
     current.toVersion = '0.8.4';
     apiMocks.get.mockResolvedValue(current);
-    render(<AppVersionContext.Provider value="0.9.0"><App><UpgradePrompt /></App></AppVersionContext.Provider>);
+    render(<AppVersionContext.Provider value="0.9.1"><App><UpgradePrompt /></App></AppVersionContext.Provider>);
     expect(await screen.findByText('继续上次升级')).toBeTruthy();
-    expect(screen.getByText(/当前程序版本为 0.9.0/).textContent).toContain('有需要确认的项目时会再次提示');
+    expect(screen.getByText(/当前程序版本为 0.9.1/).textContent).toContain('有需要确认的项目时会再次提示');
   });
 
   it('必选项目不提供忽略，混合计划同一次确认', async () => {

@@ -144,7 +144,7 @@ describe('版本升级协调器', () => {
     }));
   });
 
-  it('0.8.5 老用户升级到 0.9.0 无需盲选模板弹窗，直接推进版本游标', async () => {
+  it('0.8.5 老用户升级到当前版本无需盲选模板弹窗，直接推进版本游标', async () => {
     db.appSetting.findUnique.mockImplementation(async ({ where }) => where.key === 'installedVersion' ? { value: '0.8.5' } : null);
     const result = await initializeUpgradeState(true);
     expect(result.runtimeMode).toBe('ready');

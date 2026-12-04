@@ -1,7 +1,7 @@
-import { Popup } from 'antd-mobile';
+import { ActionSheet } from 'antd-mobile';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, App, Button, Dropdown, Empty, Grid, Pagination, Skeleton, Space, Table, Tag } from 'antd';
-import { BellOutlined, ClockCircleOutlined, CreditCardOutlined, DownOutlined, ExclamationCircleFilled, FileTextOutlined, MoreOutlined, RightOutlined } from '../skins/icons';
+import { Alert, App, Button, Collapse, Dropdown, Empty, Grid, Pagination, Skeleton, Space, Table, Tag } from 'antd';
+import { BellOutlined, ClockCircleOutlined, CreditCardOutlined, ExclamationCircleFilled, FileTextOutlined, MoreOutlined, RightOutlined } from '../skins/icons';
 import type { AgendaItem, AgendaResult, AgendaSummary, BillRow, CardRow } from '../api/types';
 import { api } from '../api/client';
 import { useResponsive } from '../responsive';
@@ -146,9 +146,15 @@ export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChange
       ...(!compactDesktop ? [{ title: '状态', key: 'status', width: 125, render: (_: unknown, item: AgendaItem) => <div className="agenda-status-cell"><DueNotice notice={dueNotices.get(item.key) ?? null} /><Status item={item} /></div> }] : []),
       { title: '操作', key: 'actions', width: 180, fixed: 'right', render: (_, item) => actions(item) },
     ]} />}
-    <Popup visible={moreItem != null} position="bottom" closeOnMaskClick onClose={() => setMoreItem(null)} bodyClassName="agenda-more-sheet">
-      {moreItem && <section role="dialog" aria-label="账单操作"><Identity item={moreItem} /><Button block onClick={() => { openStatus(moreItem); setMoreItem(null); }}>标记异常</Button>{hasBill(moreItem) && <Button block danger onClick={() => { setDeleting(moreItem.bill); setMoreItem(null); }}>删除账单</Button>}<Button block onClick={() => setMoreItem(null)}>取消</Button></section>}
-    </Popup>
+    <ActionSheet visible={moreItem != null} extra={moreItem && <Identity item={moreItem} />}
+      cancelText="取消" closeOnAction onClose={() => setMoreItem(null)}
+      actions={moreItem ? [{ key: 'status', text: '标记异常' }, ...(hasBill(moreItem) ? [{ key: 'delete', text: '删除账单', danger: true }] : [])] : []}
+      onAction={(action) => {
+        if (!moreItem) return;
+        if (action.key === 'status') openStatus(moreItem);
+        else if (action.key === 'delete' && hasBill(moreItem)) setDeleting(moreItem.bill);
+      }}
+    />
     <MarkPaidModal target={paid} onClose={() => setPaid(null)} onDone={onChanged} />
     <MarkAbnormalModal target={abnormal} onClose={() => setAbnormal(null)} onDone={onChanged} />
     {deleting && <BusinessFlow title="删除账单" width={560} onClose={() => { if (!lock.current) setDeleting(null); }} footer={<Space><Button disabled={!!busy} onClick={() => setDeleting(null)}>取消</Button><Button danger type="primary" loading={!!busy} onClick={() => void execute('delete', async () => { await api.delete('/api/bills/' + deleting.id); setDeleting(null); message.success('账单已删除'); onChanged(); })}>删除账单</Button></Space>}>
@@ -178,12 +184,16 @@ function PagedAgenda({ query, revision, onChanged, onPage, controls }: { query: 
       {controls}
       {data && <>
       {data.total === 0 && <Empty description={new URLSearchParams(query).has('q') || new URLSearchParams(query).has('kind') ? '没有符合筛选条件的记录' : '暂无记录'} />}
-      {data.grouped ? data.groups.map(group => <section className="agenda-history-group" key={group.period}>
-        <button className="agenda-history-heading" aria-expanded={expanded.includes(group.period)} onClick={() => setExpanded(current => current.includes(group.period) ? current.filter(p => p !== group.period) : [...current, group.period])}>
-          {expanded.includes(group.period) ? <DownOutlined /> : <RightOutlined />}<strong>{displayPeriod(group.period)}</strong><span>{group.count} 笔</span><span className="agenda-history-amounts">{group.totalsByCurrency.map(total => <strong key={total.currency}>{formatMoney(total.amount, total.currency)}</strong>)}</span>
-        </button>
-        {expanded.includes(group.period) && <AgendaPage query={query.replace(/&?page=\d+/, '') + '&period=' + group.period} revision={revision} onChanged={changed} />}
-      </section>) : <AgendaRows items={data.items} onChanged={changed} />}
+      {data.grouped ? <Collapse className="agenda-history-collapse" ghost destroyOnHidden
+        activeKey={expanded} onChange={setExpanded}
+        classNames={{ header: 'agenda-history-heading' }}
+        items={data.groups.map(group => ({
+          key: group.period,
+          className: 'agenda-history-group',
+          label: <span className="agenda-history-label"><strong>{displayPeriod(group.period)}</strong><span>{group.count} 笔</span><span className="agenda-history-amounts">{group.totalsByCurrency.map(total => <strong key={total.currency}>{formatMoney(total.amount, total.currency)}</strong>)}</span></span>,
+          children: <AgendaPage query={query.replace(/&?page=\d+/, '') + '&period=' + group.period} revision={revision} onChanged={changed} />,
+        }))}
+      /> : <AgendaRows items={data.items} onChanged={changed} />}
       {data.total > data.pageSize && <Pagination current={data.page} total={data.total} pageSize={data.pageSize} showSizeChanger={false} onChange={onPage} />}
       </>}
     </div>

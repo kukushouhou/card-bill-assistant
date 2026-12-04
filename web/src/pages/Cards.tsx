@@ -212,21 +212,19 @@ function PalettePicker({ value, onChange }: {
         </Button>
         <span className="cards-palette-name">{current === null ? '按卡片自动分配' : paletteName(current)}</span>
       </div>
-      <div className="cards-palette-grid" role="radiogroup" aria-label="卡片颜色">
+      <Radio.Group className="cards-palette-grid" aria-label="卡片颜色" value={current}
+        onChange={(event) => onChange?.(event.target.value)}>
         {CARD_PALETTES.map((p, i) => (
-          <button
+          <Radio.Button
             key={`${p.name}${i}`}
-            type="button"
-            role="radio"
-            aria-checked={current === i}
+            value={i}
             aria-label={p.name}
             title={p.name}
-            className={`cards-palette-dot${current === i ? ' is-active' : ''}`}
+            className="cards-palette-dot"
             style={{ background: paletteGradient(i) }}
-            onClick={() => onChange?.(i)}
           />
         ))}
-      </div>
+      </Radio.Group>
     </div>
   );
 }

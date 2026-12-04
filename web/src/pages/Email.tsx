@@ -13,6 +13,7 @@ import {
   Modal,
   Popconfirm,
   Progress,
+  Radio,
   Select,
   Space,
   Spin,
@@ -602,48 +603,19 @@ export default function Email() {
         )
       }
     >
-      <div className="email-resync-scope-grid" role="radiogroup" aria-label="重新同步时间范围">
-        {resyncOptions.map((opt, idx) => {
-          const selected = resyncScope === opt.value;
-          const isBusy = resyncing === resyncTarget.id;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              tabIndex={selected ? 0 : -1}
-              disabled={isBusy}
-              className={`email-resync-scope-card${selected ? ' is-selected' : ''}`}
-              onClick={() => {
-                if (!isBusy) setResyncScope(opt.value);
-              }}
-              onKeyDown={(e) => {
-                if (isBusy) return;
-                let nextIdx = -1;
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                  nextIdx = (idx + 1) % resyncOptions.length;
-                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                  nextIdx = (idx - 1 + resyncOptions.length) % resyncOptions.length;
-                }
-                if (nextIdx >= 0) {
-                  e.preventDefault();
-                  const nextOpt = resyncOptions[nextIdx]!;
-                  setResyncScope(nextOpt.value);
-                  const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-                  radios?.[nextIdx]?.focus();
-                }
-              }}
-            >
-              <span className="email-resync-scope-title">
-                <span>{opt.title}</span>
-                {selected && <span style={{ color: 'var(--primary)' }}>✓</span>}
-              </span>
-              <span className="email-resync-scope-desc">{opt.desc}</span>
-            </button>
-          );
-        })}
-      </div>
+      <Radio.Group className="email-resync-scope-grid" aria-label="重新同步时间范围"
+        value={resyncScope} disabled={resyncing === resyncTarget.id}
+        onChange={(event) => setResyncScope(event.target.value)}>
+        {resyncOptions.map((opt) => (
+          <Radio.Button key={opt.value} value={opt.value} className="email-resync-scope-card">
+            <span className="email-resync-scope-title">
+              <span>{opt.title}</span>
+              {resyncScope === opt.value && <span style={{ color: 'var(--primary)' }}>✓</span>}
+            </span>
+            <span className="email-resync-scope-desc">{opt.desc}</span>
+          </Radio.Button>
+        ))}
+      </Radio.Group>
       <p className="email-resync-note">
         原地重新解析并更新已有同步记录与账单，不会删除历史同步日志。
       </p>

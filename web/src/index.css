@@ -671,15 +671,7 @@ select {
     font-size: 18px;
   }
 
-  .mobile-flow-nav {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 44px;
-    align-items: center;
-    min-height: 45px;
-    padding: 0 12px;
-  }
-
-  .mobile-flow-nav-title {
+.mobile-flow-nav-title {
     overflow: hidden;
     font-weight: 650;
     text-align: center;
@@ -838,6 +830,9 @@ select {
   .mobile-history-task-bar {
     min-height: 44px;
   }
+
+  .mobile-header-date { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mobile-header-action.ant-btn { min-width: 52px; padding-inline: 0; color: var(--primary); font-size: 13.5px; font-weight: 600; }
 
   .page-mobile input.ant-input,
   .mobile-flow-screen input.ant-input,

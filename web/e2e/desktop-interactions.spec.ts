@@ -28,9 +28,9 @@ test('桌面邮箱重新同步可选择范围执行、失败自动回退，且�
   await page.getByRole('button', { name: /重新同步$/ }).click();
   const dialog = page.getByRole('dialog', { name: /重新同步 -/ });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('radio', { name: /最近 3 个月/ })).toHaveAttribute('aria-checked', 'true');
-  await dialog.getByRole('radio', { name: /最近 1 个月/ }).click();
-  await expect(dialog.getByRole('radio', { name: /最近 1 个月/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.getByRole('radio', { name: /最近 3 个月/ })).toBeChecked();
+  await dialog.getByText('最近 1 个月', { exact: true }).click();
+  await expect(dialog.getByRole('radio', { name: /最近 1 个月/ })).toBeChecked();
   await dialog.getByRole('button', { name: '开始重新同步', exact: true }).click();
   await expect(page.getByText('重新同步完成')).toBeVisible();
   await expect(dialog).toHaveCount(0);
@@ -39,7 +39,7 @@ test('桌面邮箱重新同步可选择范围执行、失败自动回退，且�
   await request.post('/__fixture', { data: { failNext: '/api/email/accounts/1/resync' } });
   await page.getByRole('button', { name: /重新同步$/ }).click();
   const allDialog = page.getByRole('dialog', { name: /重新同步 -/ });
-  await allDialog.getByRole('radio', { name: /全部邮件/ }).click();
+  await allDialog.getByText('全部邮件', { exact: true }).click();
   await allDialog.getByRole('button', { name: '开始重新同步', exact: true }).click();
   await expect(page.getByText('请求暂时失败，请重试')).toBeVisible();
   await expect(page.getByRole('dialog', { name: /历史拉取/ })).toHaveCount(0);

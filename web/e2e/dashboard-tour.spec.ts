@@ -6,27 +6,30 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 async function expectSpotlightAligned(target: Locator) {
   await expect.poll(() => target.evaluate((element) => {
     const targetRect = element.getBoundingClientRect();
-    const ring = document.querySelector('.dtour-ring')!.getBoundingClientRect();
-    const masks = Array.from(document.querySelectorAll('.dtour-mask'), (mask) => mask.getBoundingClientRect());
-    const pop = document.querySelector<HTMLElement>('.dtour-pop')!;
-    const arrow = pop.querySelector('.dtour-arrow')!.getBoundingClientRect();
+    const placeholder = document.querySelector('.ant-tour-target-placeholder')!.getBoundingClientRect();
+    const hole = document.querySelector('.ant-tour-mask mask rect[fill="black"]')!;
+    const pop = document.querySelector<HTMLElement>('.ant-tour.dashboard-tour')!;
+    const popup = pop.getBoundingClientRect();
+    const arrow = pop.querySelector('.ant-tour-arrow')!.getBoundingClientRect();
     return Math.max(
-      Math.abs(ring.left - Math.max(2, targetRect.left - 5)),
-      Math.abs(ring.top - Math.max(2, targetRect.top - 5)),
-      Math.abs(ring.width - targetRect.width - 10),
-      Math.abs(ring.height - targetRect.height - 10),
-      Math.abs(masks[0]!.bottom - ring.top),
-      Math.abs(masks[1]!.right - ring.left),
-      Math.abs(masks[2]!.left - Math.min(innerWidth, ring.right)),
-      Math.abs(masks[3]!.top - Math.min(innerHeight, ring.bottom)),
-      pop.dataset.placement === 'right'
-        ? Math.abs(arrow.top + arrow.height / 2 - ring.top - ring.height / 2)
-        : Math.abs(arrow.left + arrow.width / 2 - ring.left - ring.width / 2),
+      Math.abs(placeholder.left - targetRect.left + 5),
+      Math.abs(placeholder.top - targetRect.top + 5),
+      Math.abs(placeholder.width - targetRect.width - 10),
+      Math.abs(placeholder.height - targetRect.height - 10),
+      Math.abs(Number(hole.getAttribute('x')) - placeholder.left),
+      Math.abs(Number(hole.getAttribute('y')) - placeholder.top),
+      Math.abs(Number(hole.getAttribute('width')) - placeholder.width),
+      Math.abs(Number(hole.getAttribute('height')) - placeholder.height),
+      -popup.left, -popup.top, popup.right - innerWidth, popup.bottom - innerHeight,
+      /ant-tour-placement-(right|left)/.test(pop.className)
+        // 贴边目标的高亮留白会被视口裁剪，标准箭头按可见高亮区域的中心避让。
+        ? Math.abs(arrow.top + arrow.height / 2 - (Math.max(0, placeholder.top) + Math.min(innerHeight, placeholder.bottom)) / 2)
+        : Math.abs(arrow.left + arrow.width / 2 - (Math.max(0, placeholder.left) + Math.min(innerWidth, placeholder.right)) / 2),
     );
-  }), { message: '高亮框、遮罩开口和箭头应一起对准当前目标' }).toBeLessThanOrEqual(1.5);
+  }), { message: '标准引导的高亮区域、遮罩开口和箭头应一起对准当前目标' }).toBeLessThanOrEqual(1.5);
 }
 
-test('首页数据延后加载出现滚动条时，高亮框持续跟随自定义按钮', async ({ page, request }, testInfo) => {
+test('首页数据延后加载时，标准引导锁定背景并准确框住自定义按钮', async ({ page, request }, testInfo) => {
   await request.post('/__fixture', {
     data: { reset: true, authed: true, installed: true, upgrade: null, failNext: null, tourSeen: [] },
   });
@@ -42,7 +45,7 @@ test('首页数据延后加载出现滚动条时，高亮框持续跟随自定�
   });
   try {
     await page.goto('/');
-    await expect(page.getByTestId('dashboard-tour')).toBeVisible();
+    await expect(page.locator('.ant-tour.dashboard-tour')).toBeVisible();
     const target = page.locator('[data-tour-id="tour-customize"]');
     await expectSpotlightAligned(target);
     const initialLeft = await target.evaluate((element) => element.getBoundingClientRect().left);
@@ -51,15 +54,17 @@ test('首页数据延后加载出现滚动条时，高亮框持续跟随自定�
     // 模拟晚于原来 120ms 补测的接口返回；不能靠固定延时侥幸避开布局变化。
     await page.waitForTimeout(300);
     releaseData();
-    await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBeLessThan(1440);
-    await expect.poll(() => target.evaluate((element) => element.getBoundingClientRect().left)).toBeLessThan(initialLeft);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(1080);
+    expect(await page.evaluate(() => getComputedStyle(document.body).overflowY)).toBe('hidden');
+    await expect.poll(() => target.evaluate((element) => element.getBoundingClientRect().left)).toBe(initialLeft);
     await expectSpotlightAligned(target);
     await page.screenshot({ path: testInfo.outputPath('tour-late-scrollbar.png') });
 
     await page.setViewportSize({ width: 1200, height: 900 });
     await expectSpotlightAligned(target);
-    await page.evaluate(() => window.scrollTo(0, 40));
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(40);
+    await page.mouse.move(900, 500);
+    await page.mouse.wheel(0, 400);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expectSpotlightAligned(target);
   } finally {
     releaseData();
@@ -87,7 +92,7 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   // 1. 电脑端首次进入：1/4 自定义电脑端首页 -> 2/4 账单中心 -> 3/4 账单明细 -> 4/4 卡片管理
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  const tour = page.getByTestId('dashboard-tour');
+  const tour = page.locator('.ant-tour.dashboard-tour');
   await expect(tour).toBeVisible();
   await expect(tour.getByTestId('dashboard-tour-step')).toHaveText('1 / 4');
   await expect(tour).toContainText('自定义电脑端首页');
@@ -115,11 +120,11 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
   // 2. 打开电脑端自定义：选择模板后手动改动排列，自动切换为「自定义」
   await page.locator('[data-tour-id="tour-customize"]').click();
   const presetGroup = page.getByRole('radiogroup', { name: '首页模板' });
-  await presetGroup.getByRole('radio', { name: /还款优先/ }).click();
-  await page.getByRole('button', { name: '三列瀑布' }).click();
+  await presetGroup.getByText('还款优先', { exact: true }).click();
+  await page.getByRole('radiogroup', { name: '排列' }).getByText('三列瀑布', { exact: true }).click();
   await expect(presetGroup).toContainText('自定义');
   await page.screenshot({ path: testInfo.outputPath('pc-customize-auto-custom.png'), animations: 'disabled' });
-  await presetGroup.getByRole('radio', { name: /全能总览/ }).click();
+  await presetGroup.getByText('全能总览', { exact: true }).click();
   await page.getByRole('region', { name: '首页模板与布局设置' }).getByRole('button', { name: '完成' }).click();
 
   // 3. 手机端首次进入：已讲过的账单/卡片不重复提示，仅提示 1/2 手机端独立首页 -> 2/2 更多功能
@@ -195,7 +200,7 @@ test('首次进入首页按高频顺序聚光箭头引导，跨端自动去重�
 
   // 5. 手机端切为「极简专注」不影响电脑端 8 模块
   await page.locator('[data-tour-id="tour-customize"]').click();
-  await page.getByRole('radiogroup', { name: '首页模板' }).getByRole('radio', { name: /极简专注/ }).click();
+  await page.getByRole('radiogroup', { name: '首页模板' }).getByText('极简专注', { exact: true }).click();
   await page.getByRole('region', { name: '首页模板与布局设置' }).getByRole('button', { name: '完成' }).click();
   await page.screenshot({ path: testInfo.outputPath('mobile-minimal.png'), animations: 'disabled' });
 

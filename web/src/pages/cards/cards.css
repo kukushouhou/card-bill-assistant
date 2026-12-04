@@ -758,7 +758,7 @@
   transform: scale(1.12);
 }
 
-.cards-palette-dot.is-active {
+.cards-palette-dot.ant-radio-button-wrapper-checked {
   box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px var(--ant-color-primary, #1677ff);
 }
 
@@ -804,3 +804,7 @@
 .cards-offset-calc-result.is-warn {
   color: var(--ant-color-warning, #d48806);
 }
+
+.cards-palette-grid.ant-radio-group { display: grid; }
+.cards-palette-dot.ant-radio-button-wrapper { width: 22px; height: 22px; padding: 0; line-height: 20px; border: 0; border-radius: 50%; }
+.cards-palette-dot.ant-radio-button-wrapper::before { display: none; }

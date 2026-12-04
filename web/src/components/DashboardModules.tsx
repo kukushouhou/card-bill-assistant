@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { Alert, Button, Popover, Spin } from 'antd';
+import { Alert, Button, Popover, Progress, Radio, Segmented, Select, Spin, Tag } from 'antd';
 import type {
   BillRow,
   BreakdownDimension,
@@ -27,6 +27,7 @@ import { hasMetMinimumPayment, paidAmountOf } from '../lib/billPayment';
 import { displayDate, displayPeriod } from '../lib/displayDate';
 import BillAnnualFeeTag from './BillAnnualFeeTag';
 import TrendChart from './TrendChart';
+import { DashboardColumnChart, DashboardDonutChart } from './DashboardCharts';
 
 const DEFAULT_PALETTE = ['#275da8', '#2e8b6e', '#d47a22', '#6c5ce7', '#c24168', '#0984e3', '#636e72'];
 const SHANGHAI_YMD_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
@@ -469,9 +470,7 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
                   <span>本期已还 {fmtCompact(paidTotalCny, 'CNY')}</span>
                   <strong>{paidPct}%</strong>
                 </div>
-                <div className="dm-hero-track">
-                  <div className="dm-hero-fill" style={{ width: `${paidPct}%` }} />
-                </div>
+                <Progress aria-label="本期还款进度" percent={paidPct} showInfo={false} status="normal" size="small" strokeColor="currentColor" />
               </div>
             )}
 
@@ -549,9 +548,7 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
                 </span>
                 <strong className="dm-primary-txt">{paidPct}%</strong>
               </div>
-              <div className="dm-track">
-                <div className="dm-fill-primary" style={{ width: `${paidPct}%` }} />
-              </div>
+              <Progress aria-label="本期还款进度" percent={paidPct} showInfo={false} status="normal" size="small" />
             </div>
           )}
 
@@ -774,18 +771,6 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
     validLineItems[0],
   );
 
-  const W = 440;
-  const H = 116;
-  const padL = 44;
-  const padR = 14;
-  const padT = 16;
-  const padB = 22;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-  const maxVal = Math.max(...series.map((s) => s.displayTotal), avgVal, 1) * 1.15;
-  const yAt = (v: number) => padT + plotH - (v / maxVal) * plotH;
-  const avgY = yAt(avgVal);
-
   const waitingLineTrend =
     mod.chartStyle === 'line' && Boolean(ctx.lineTrendLoading && !hasAnyLineData && !ctx.lineTrendError);
   const spinning =
@@ -802,24 +787,10 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
             <span className="dm-tag">{mod.months === 11 ? '本年YTD' : `近${(mod.chartStyle === 'line' ? lineItems.length : series.length) || mod.months}月`}</span>
           </div>
           <div className="dm-inline-tags">
-            <div className="dm-seg-group">
-              <button
-                type="button"
-                aria-pressed={mod.chartStyle === 'line'}
-                className={`dm-seg-btn is-xs${mod.chartStyle === 'line' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('trend', { chartStyle: 'line' })}
-              >
-                折线
-              </button>
-              <button
-                type="button"
-                aria-pressed={mod.chartStyle === 'bar'}
-                className={`dm-seg-btn is-xs${mod.chartStyle === 'bar' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('trend', { chartStyle: 'bar' })}
-              >
-                柱状
-              </button>
-            </div>
+            <Segmented name={"dashboard-view-" + mod.id + "-图表形态"} aria-label="图表形态" size="small" value={mod.chartStyle}
+              options={[{ value: 'line', label: "折线" }, { value: 'bar', label: "柱状" }]}
+              onChange={(value) => ctx.onPatchModule('trend', { chartStyle: value })}
+            />
             {currencies.length > 1 && (
               <select
                 aria-label="趋势币种"
@@ -908,7 +879,10 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
           <>
             <div className="dm-readout-bar">
               <div className="dm-inline-tags">
-                <span className="dm-muted-xs">{displayPeriod(active.period)}</span>
+                <Select size="small" aria-label="柱状图账期" value={active.period}
+                  options={series.map((item) => ({ value: item.period, label: displayPeriod(item.period) }))}
+                  onChange={(period) => setSelIdx(series.findIndex((item) => item.period === period))}
+                />
                 <strong className="dm-readout-amt">{formatMoney(active.displayTotal, cur)}</strong>
                 {mod.showCount && <span className="dm-muted-xs">· {active.count} 笔</span>}
               </div>
@@ -928,84 +902,14 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
               </div>
             </div>
 
-            <svg viewBox={`0 0 ${W} ${H}`} className="dm-svg-chart">
-              <line x1={padL} y1={padT + plotH} x2={W - padR} y2={padT + plotH} stroke="var(--border)" strokeWidth="1" />
-              <text x={padL - 5} y={padT + 4} textAnchor="end" fontSize="9.5" fill="var(--text-secondary)">
-                {fmtCompact(maxVal, cur)}
-              </text>
-              <text x={padL - 5} y={padT + plotH} textAnchor="end" fontSize="9.5" fill="var(--text-secondary)">
-                0
-              </text>
-              {mod.showAvgLine && avgVal > 0 && (
-                <line
-                  x1={padL}
-                  y1={avgY}
-                  x2={W - padR}
-                  y2={avgY}
-                  stroke="var(--primary)"
-                  strokeDasharray="4 3"
-                  strokeWidth="1"
-                  opacity="0.55"
-                />
-              )}
-
-              {series.map((s, i) => {
-                const slotW = plotW / series.length;
-                const barW = Math.min(24, Math.max(9, slotW * 0.55));
-                const cx = padL + slotW * i + slotW / 2;
-                const isSel = i === activeIdx;
-                const hTotal = Math.max(s.displayTotal > 0 ? 3 : 1, (s.displayTotal / maxVal) * plotH);
-                const yTop = padT + plotH - hTotal;
-                const isPeak = mod.showPeakPin && maxItem && s.period === maxItem.period && s.displayTotal > 0 && validDataSeries.length > 2;
-                return (
-                  <g
-                    key={s.period}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${displayPeriod(s.period)} ${formatMoney(s.displayTotal, cur)}`}
-                    aria-pressed={isSel}
-                    className="dm-pointer"
-                    onClick={() => setSelIdx(i)}
-                    onKeyDown={(e) => handleKeyActivate(e, () => setSelIdx(i))}
-                  >
-                    <rect x={cx - slotW / 2} y={padT} width={slotW} height={plotH + 18} fill="transparent" />
-                    <rect
-                      x={cx - barW / 2}
-                      y={yTop}
-                      width={barW}
-                      height={hTotal}
-                      rx="3"
-                      fill="var(--primary)"
-                      opacity={isSel ? 1 : 0.65}
-                    />
-                    {isPeak && (
-                      <text x={cx} y={Math.max(10, yTop - 4)} textAnchor="middle" fontSize="9" fontWeight="600" fill="var(--danger)">
-                        峰值
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-
-              {series.map((s, i) => {
-                const step = series.length > 8 ? 2 : 1;
-                if (i % step !== 0 && i !== series.length - 1 && i !== activeIdx) return null;
-                const cx = padL + (plotW / series.length) * i + plotW / series.length / 2;
-                return (
-                  <text
-                    key={s.period}
-                    x={cx}
-                    y={H - 4}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontWeight={i === activeIdx ? '700' : '400'}
-                    fill={i === activeIdx ? 'var(--primary)' : 'var(--text-secondary)'}
-                  >
-                    {displayPeriod(s.period)}
-                  </text>
-                );
-              })}
-            </svg>
+            <DashboardColumnChart
+              items={series}
+              currency={cur}
+              selectedPeriod={active.period}
+              average={mod.showAvgLine && avgVal > 0 ? avgVal : undefined}
+              peakPeriod={mod.showPeakPin && maxItem && maxItem.displayTotal > 0 && validDataSeries.length > 2 ? maxItem.period : undefined}
+              onSelect={(period) => setSelIdx(series.findIndex((item) => item.period === period))}
+            />
 
             {mod.showSummaryStrip && maxItem && minItem && (
               <div className={`dm-stat-strip ${ctx.compactCol ? 'dm-cols-2' : 'dm-cols-4'}`}>
@@ -1254,9 +1158,7 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
 
             {mod.showProgress && pct > 0 && (
               <div className="dm-mini-progress">
-                <div className="dm-mini-track">
-                  <div className="dm-mini-fill" style={{ width: `${pct}%` }} />
-                </div>
+                <Progress aria-label="账单还款进度" percent={pct} showInfo={false} status="normal" size="small" />
                 <span className="dm-muted-xs dm-tabular">已还 {pct}%</span>
               </div>
             )}
@@ -1282,24 +1184,10 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
             <span className="dm-tag dm-tabular">{filtered.length} 项</span>
           </div>
           <div className="dm-inline-tags">
-            <div className="dm-seg-group">
-              <button
-                type="button"
-                aria-pressed={mod.sortBy === 'due'}
-                className={`dm-seg-btn is-xs${mod.sortBy === 'due' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('unpaid', { sortBy: 'due' })}
-              >
-                按日期
-              </button>
-              <button
-                type="button"
-                aria-pressed={mod.sortBy === 'amount'}
-                className={`dm-seg-btn is-xs${mod.sortBy === 'amount' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('unpaid', { sortBy: 'amount' })}
-              >
-                按金额
-              </button>
-            </div>
+            <Segmented name={"dashboard-view-" + mod.id + "-排序方式"} aria-label="排序方式" size="small" value={mod.sortBy}
+              options={[{ value: 'due', label: "按日期" }, { value: 'amount', label: "按金额" }]}
+              onChange={(value) => ctx.onPatchModule('unpaid', { sortBy: value })}
+            />
             <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/bills')}>
               全部 ›
             </button>
@@ -1509,32 +1397,10 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
             <h3 className="dm-card-title">还款进度与资金压力</h3>
             <span className="dm-tag">{mod.viewStyle === 'matrix' ? '本期状态' : `未来${mod.horizon}天`}</span>
           </div>
-          <div className="dm-seg-group">
-            <button
-              type="button"
-              aria-pressed={mod.viewStyle === 'weekly'}
-              className={`dm-seg-btn is-xs${mod.viewStyle === 'weekly' ? ' is-on' : ''}`}
-              onClick={() => ctx.onPatchModule('cashflow', { viewStyle: 'weekly' })}
-            >
-              按周
-            </button>
-            <button
-              type="button"
-              aria-pressed={mod.viewStyle === 'daily'}
-              className={`dm-seg-btn is-xs${mod.viewStyle === 'daily' ? ' is-on' : ''}`}
-              onClick={() => ctx.onPatchModule('cashflow', { viewStyle: 'daily' })}
-            >
-              波峰日
-            </button>
-            <button
-              type="button"
-              aria-pressed={mod.viewStyle === 'matrix'}
-              className={`dm-seg-btn is-xs${mod.viewStyle === 'matrix' ? ' is-on' : ''}`}
-              onClick={() => ctx.onPatchModule('cashflow', { viewStyle: 'matrix' })}
-            >
-              状态
-            </button>
-          </div>
+          <Segmented name={"dashboard-view-" + mod.id + "-展示方式"} aria-label="展示方式" size="small" value={mod.viewStyle}
+            options={[{ value: 'weekly', label: "按周" }, { value: 'daily', label: "波峰日" }, { value: 'matrix', label: "状态" }]}
+            onChange={(value) => ctx.onPatchModule('cashflow', { viewStyle: value })}
+          />
         </div>
 
         <div className="dm-soft-box dm-stack-xs">
@@ -1546,9 +1412,7 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
               已还 {fmtCompact(cp?.paidTotalCny ?? 0)} / 应还 {fmtCompact(cp?.billedTotalCny ?? 0)}
             </span>
           </div>
-          <div className="dm-track-md">
-            <div className="dm-fill-success" style={{ width: `${paidPct}%` }} />
-          </div>
+          <Progress aria-label="本期完成率" percent={paidPct} showInfo={false} status="normal" size="small" strokeColor="var(--success)" />
           {mod.showMinLine && cp && (
             <div className="dm-muted-xs dm-tabular">
               {cp.minRemainCny > 0 ? (
@@ -1685,9 +1549,6 @@ function BreakdownModuleCard({ mod, ctx }: { mod: DashboardBreakdownModule; ctx:
   const total = rows.reduce((s, r) => s + r.amount, 0);
   const withPct = rows.map((r) => ({ ...r, pct: total > 0 ? (r.amount / total) * 100 : 0 }));
 
-  const R = 39;
-  const C = 2 * Math.PI * R;
-  let accLen = 0;
 
   return (
     <Spin spinning={ctx.insightsLoading && !insights}>
@@ -1697,59 +1558,18 @@ function BreakdownModuleCard({ mod, ctx }: { mod: DashboardBreakdownModule; ctx:
             <h3 className="dm-card-title">账单构成</h3>
             <span className="dm-tag">{SCOPE_LABELS[mod.scope]}</span>
           </div>
-          <div className="dm-seg-group">
-            {(
-              [
-                ['bank', '银行'],
-                ['card', '单卡'],
-              ] as Array<[BreakdownDimension, string]>
-            ).map(([dim, label]) => (
-              <button
-                key={dim}
-                type="button"
-                aria-pressed={mod.dimension === dim}
-                className={`dm-seg-btn is-xs${mod.dimension === dim ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('breakdown', { dimension: dim })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Segmented<BreakdownDimension> name={"dashboard-view-" + mod.id + "-账单构成维度"} aria-label="账单构成维度" size="small"
+            value={mod.dimension}
+            options={[{ value: 'bank', label: '银行' }, { value: 'card', label: '单卡' }]}
+            onChange={(dimension) => ctx.onPatchModule('breakdown', { dimension })}
+          />
         </div>
 
         {withPct.length === 0 || total <= 0 ? (
           <div className="dm-empty">当前口径下暂无可拆解的支出记录</div>
         ) : mod.chartStyle === 'donut' ? (
           <div className={`dm-donut-layout${ctx.isMobile || ctx.compactCol ? ' is-stacked' : ''}`}>
-            <svg width="98" height="98" viewBox="0 0 98 98" className="dm-donut-svg">
-              <circle cx="49" cy="49" r={R} fill="none" stroke="var(--background)" strokeWidth="13" />
-              {withPct.map((r, i) => {
-                const len = (r.pct / 100) * C;
-                const dash = `${Math.max(0, len - 1.4).toFixed(2)} ${C.toFixed(2)}`;
-                const offset = (-accLen).toFixed(2);
-                accLen += len;
-                return (
-                  <circle
-                    key={r.name}
-                    cx="49"
-                    cy="49"
-                    r={R}
-                    fill="none"
-                    stroke={palette[i % palette.length]}
-                    strokeWidth="13"
-                    strokeDasharray={dash}
-                    strokeDashoffset={offset}
-                    transform="rotate(-90 49 49)"
-                  />
-                );
-              })}
-              <text x="49" y="45" textAnchor="middle" fontSize="9" fill="var(--text-secondary)">
-                {SCOPE_LABELS[mod.scope]}
-              </text>
-              <text x="49" y="58" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--text)">
-                {fmtCompact(total)}
-              </text>
-            </svg>
+            <DashboardDonutChart rows={withPct} palette={palette} label={SCOPE_LABELS[mod.scope]} totalText={fmtCompact(total)} />
             <div className="dm-donut-list dm-tabular">
               {withPct.map((r, i) => (
                 <div key={r.name} className="dm-donut-row">
@@ -1860,32 +1680,10 @@ function TransactionsModuleCard({ mod, ctx }: { mod: DashboardTransactionsModule
             <span className="dm-tag dm-tabular">{txData?.unbilledTotalCount ?? 0} 笔未出账</span>
           </div>
           <div className="dm-inline-tags">
-            <div className="dm-seg-group">
-              <button
-                type="button"
-                aria-pressed={mod.tabMode === 'unbilled'}
-                className={`dm-seg-btn is-xs${mod.tabMode === 'unbilled' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('transactions', { tabMode: 'unbilled' })}
-              >
-                未出账
-              </button>
-              <button
-                type="button"
-                aria-pressed={mod.tabMode === 'recent'}
-                className={`dm-seg-btn is-xs${mod.tabMode === 'recent' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('transactions', { tabMode: 'recent' })}
-              >
-                最新
-              </button>
-              <button
-                type="button"
-                aria-pressed={mod.tabMode === 'top'}
-                className={`dm-seg-btn is-xs${mod.tabMode === 'top' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('transactions', { tabMode: 'top' })}
-              >
-                大额
-              </button>
-            </div>
+            <Segmented name={"dashboard-view-" + mod.id + "-消费范围"} aria-label="消费范围" size="small" value={mod.tabMode}
+              options={[{ value: 'unbilled', label: "未出账" }, { value: 'recent', label: "最新" }, { value: 'top', label: "大额" }]}
+              onChange={(value) => ctx.onPatchModule('transactions', { tabMode: value })}
+            />
             <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/transactions')}>
               明细 ›
             </button>
@@ -2022,24 +1820,10 @@ function StatementsModuleCard({ mod, ctx }: { mod: DashboardStatementsModule; ct
             <span className="dm-tag dm-tabular">{ranged.length} 组</span>
           </div>
           <div className="dm-inline-tags">
-            <div className="dm-seg-group">
-              <button
-                type="button"
-                aria-pressed={mod.sortBy === 'stmt'}
-                className={`dm-seg-btn is-xs${mod.sortBy === 'stmt' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('statements', { sortBy: 'stmt' })}
-              >
-                最近出账
-              </button>
-              <button
-                type="button"
-                aria-pressed={mod.sortBy === 'grace'}
-                className={`dm-seg-btn is-xs${mod.sortBy === 'grace' ? ' is-on' : ''}`}
-                onClick={() => ctx.onPatchModule('statements', { sortBy: 'grace' })}
-              >
-                最长免息
-              </button>
-            </div>
+            <Segmented name={"dashboard-view-" + mod.id + "-排序方式"} aria-label="排序方式" size="small" value={mod.sortBy}
+              options={[{ value: 'stmt', label: "最近出账" }, { value: 'grace', label: "最长免息" }]}
+              onChange={(value) => ctx.onPatchModule('statements', { sortBy: value })}
+            />
             <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/cards')}>
               卡片 ›
             </button>
@@ -2354,48 +2138,12 @@ export function DashboardModuleView({
 }
 
 // ================= 原地所见即所得模块细粒度设置抽屉 =================
-function SegBtn({
-  active,
-  disabled,
-  title,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  disabled?: boolean;
-  title?: string;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      aria-pressed={active}
-      title={title}
-      className={`dm-seg-btn${active ? ' is-on' : ''}`}
-      onClick={onClick}
-    >
-      {label}
-    </button>
-  );
-}
-
-function OptChip({
-  checked,
-  label,
-  onToggle,
-}: {
+function OptChip({ checked, label, onToggle }: {
   checked: boolean;
   label: string;
   onToggle: () => void;
 }) {
-  return (
-    <button type="button" aria-pressed={checked} className={`dm-opt-chip${checked ? ' is-on' : ''}`} onClick={onToggle}>
-      {checked ? '✓ ' : ''}
-      {label}
-    </button>
-  );
+  return <Tag.CheckableTag className="dm-option-tag" checked={checked} onChange={onToggle}>{label}</Tag.CheckableTag>;
 }
 
 export function DashboardModuleOptionsDrawer({
@@ -2418,18 +2166,19 @@ export function DashboardModuleOptionsDrawer({
       <div className="dm-edit-opts">
         <div className="dm-opt-row">
           <span className="dm-opt-label">卡片风格：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.cardStyle === 'hero'} label="主色看板" onClick={() => onPatch({ cardStyle: 'hero' })} />
-            <SegBtn active={mod.cardStyle === 'clean'} label="清爽白卡" onClick={() => onPatch({ cardStyle: 'clean' })} />
-            <SegBtn active={mod.cardStyle === 'tiles'} label="分栏磁贴" onClick={() => onPatch({ cardStyle: 'tiles' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-卡片风格"} className="dm-choice-group" aria-label="卡片风格" size="small" optionType="button" buttonStyle="solid"
+            value={mod.cardStyle}
+            options={[{ value: 'hero', label: "主色看板" }, { value: 'clean', label: "清爽白卡" }, { value: 'tiles', label: "分栏磁贴" }]}
+            onChange={(event) => onPatch({ cardStyle: event.target.value })}
+          />
           {mod.cardStyle === 'hero' && (
             <>
               <span className="dm-opt-label">指标排布：</span>
-              <div className="dm-seg-group">
-                <SegBtn active={mod.digestLayout === 'grid'} label="网格小卡" onClick={() => onPatch({ digestLayout: 'grid' })} />
-                <SegBtn active={mod.digestLayout === 'inline'} label="紧凑单行" onClick={() => onPatch({ digestLayout: 'inline' })} />
-              </div>
+              <Radio.Group name={"dashboard-options-" + mod.id + "-指标排布"} className="dm-choice-group" aria-label="指标排布" size="small" optionType="button" buttonStyle="solid"
+                value={mod.digestLayout}
+                options={[{ value: 'grid', label: "网格小卡" }, { value: 'inline', label: "紧凑单行" }]}
+                onChange={(event) => onPatch({ digestLayout: event.target.value })}
+              />
             </>
           )}
         </div>
@@ -2458,17 +2207,17 @@ export function DashboardModuleOptionsDrawer({
         <div className="dm-opt-scope-note">仅统计信用卡账单（不含自定义账单与提醒）</div>
         <div className="dm-opt-row">
           <span className="dm-opt-label">图表形态：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.chartStyle === 'line'} label="面积折线" onClick={() => onPatch({ chartStyle: 'line' })} />
-            <SegBtn active={mod.chartStyle === 'bar'} label="柱状对比" onClick={() => onPatch({ chartStyle: 'bar' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-图表形态"} className="dm-choice-group" aria-label="图表形态" size="small" optionType="button" buttonStyle="solid"
+            value={mod.chartStyle}
+            options={[{ value: 'line', label: "面积折线" }, { value: 'bar', label: "柱状对比" }]}
+            onChange={(event) => onPatch({ chartStyle: event.target.value })}
+          />
           <span className="dm-opt-label">统计跨度：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.months === 3} label="近3月" onClick={() => onPatch({ months: 3 })} />
-            <SegBtn active={mod.months === 6} label="近6月" onClick={() => onPatch({ months: 6 })} />
-            <SegBtn active={mod.months === 12} label="近12月" onClick={() => onPatch({ months: 12 })} />
-            <SegBtn active={mod.months === 11} label="本年YTD" onClick={() => onPatch({ months: 11 })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-统计跨度"} className="dm-choice-group" aria-label="统计跨度" size="small" optionType="button" buttonStyle="solid"
+            value={mod.months}
+            options={[{ value: 3, label: "近3月" }, { value: 6, label: "近6月" }, { value: 12, label: "近12月" }, { value: 11, label: "本年YTD" }]}
+            onChange={(event) => onPatch({ months: event.target.value })}
+          />
         </div>
         <div className="dm-opt-row">
           <span className="dm-opt-label">统计指标：</span>
@@ -2492,30 +2241,23 @@ export function DashboardModuleOptionsDrawer({
       <div className="dm-edit-opts">
         <div className="dm-opt-row">
           <span className="dm-opt-label">列表风格：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.rowStyle === 'standard'} label="图标标准" onClick={() => onPatch({ rowStyle: 'standard' })} />
-            <SegBtn active={mod.rowStyle === 'compact'} label="极简紧凑" onClick={() => onPatch({ rowStyle: 'compact' })} />
-            <SegBtn active={mod.rowStyle === 'grouped'} label="时间段分组" onClick={() => onPatch({ rowStyle: 'grouped' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-列表风格"} className="dm-choice-group" aria-label="列表风格" size="small" optionType="button" buttonStyle="solid"
+            value={mod.rowStyle}
+            options={[{ value: 'standard', label: "图标标准" }, { value: 'compact', label: "极简紧凑" }, { value: 'grouped', label: "时间段分组" }]}
+            onChange={(event) => onPatch({ rowStyle: event.target.value })}
+          />
           <span className="dm-opt-label">范围：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.dueWindow === 'all'} label="全部" onClick={() => onPatch({ dueWindow: 'all' })} />
-            <SegBtn active={mod.dueWindow === '7'} label="7天内" onClick={() => onPatch({ dueWindow: '7' })} />
-            <SegBtn active={mod.dueWindow === '14'} label="14天内" onClick={() => onPatch({ dueWindow: '14' })} />
-            <SegBtn active={mod.dueWindow === '30'} label="30天内" onClick={() => onPatch({ dueWindow: '30' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-还款范围"} className="dm-choice-group" aria-label="还款范围" size="small" optionType="button" buttonStyle="solid"
+            value={mod.dueWindow}
+            options={[{ value: 'all', label: "全部" }, { value: '7', label: "7天内" }, { value: '14', label: "14天内" }, { value: '30', label: "30天内" }]}
+            onChange={(event) => onPatch({ dueWindow: event.target.value })}
+          />
           <span className="dm-opt-label">显示条数：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.limitMode === '5'} label="5项" onClick={() => onPatch({ limitMode: '5' })} />
-            <SegBtn active={mod.limitMode === '7'} label="7项" onClick={() => onPatch({ limitMode: '7' })} />
-            <SegBtn active={mod.limitMode === '12'} label="12项" onClick={() => onPatch({ limitMode: '12' })} />
-            <SegBtn
-              active={mod.limitMode === 'infinite'}
-              disabled={!isBottomFull}
-              label="底部无限流"
-              onClick={() => onPatch({ limitMode: 'infinite' })}
-            />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-显示条数"} className="dm-choice-group" aria-label="显示条数" size="small" optionType="button" buttonStyle="solid"
+            value={mod.limitMode}
+            options={[{ value: '5', label: "5项" }, { value: '7', label: "7项" }, { value: '12', label: "12项" }, { value: 'infinite', label: "底部无限流", disabled: !isBottomFull }]}
+            onChange={(event) => onPatch({ limitMode: event.target.value })}
+          />
         </div>
         <div className="dm-opt-row">
           <span className="dm-opt-label">来源与细节：</span>
@@ -2540,28 +2282,17 @@ export function DashboardModuleOptionsDrawer({
         <div className="dm-opt-scope-note">仅统计信用卡账单（不含自定义账单与提醒）</div>
         <div className="dm-opt-row">
           <span className="dm-opt-label">压力视图：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.viewStyle === 'weekly'} label="按周压力柱" onClick={() => onPatch({ viewStyle: 'weekly' })} />
-            <SegBtn active={mod.viewStyle === 'daily'} label="到期波峰日" onClick={() => onPatch({ viewStyle: 'daily' })} />
-            <SegBtn active={mod.viewStyle === 'matrix'} label="结清四宫格" onClick={() => onPatch({ viewStyle: 'matrix' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-展示方式"} className="dm-choice-group" aria-label="展示方式" size="small" optionType="button" buttonStyle="solid"
+            value={mod.viewStyle}
+            options={[{ value: 'weekly', label: "按周压力柱" }, { value: 'daily', label: "到期波峰日" }, { value: 'matrix', label: "结清四宫格" }]}
+            onChange={(event) => onPatch({ viewStyle: event.target.value })}
+          />
           <span className="dm-opt-label">窗口：</span>
-          <div className="dm-seg-group">
-            <SegBtn
-              active={mod.horizon === 14}
-              disabled={isMatrix}
-              title={isMatrix ? '结清四宫格按本期账单统计，不区分未来天数窗口' : undefined}
-              label="未来14天"
-              onClick={() => onPatch({ horizon: 14 })}
-            />
-            <SegBtn
-              active={mod.horizon === 30}
-              disabled={isMatrix}
-              title={isMatrix ? '结清四宫格按本期账单统计，不区分未来天数窗口' : undefined}
-              label="未来30天"
-              onClick={() => onPatch({ horizon: 30 })}
-            />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-统计窗口"} className="dm-choice-group" aria-label="统计窗口" size="small" optionType="button" buttonStyle="solid"
+            value={mod.horizon}
+            options={[{ value: 14, label: "未来14天", disabled: isMatrix, title: isMatrix ? '结清四宫格按本期账单统计，不区分未来天数窗口' : undefined }, { value: 30, label: "未来30天", disabled: isMatrix, title: isMatrix ? '结清四宫格按本期账单统计，不区分未来天数窗口' : undefined }]}
+            onChange={(event) => onPatch({ horizon: event.target.value })}
+          />
         </div>
         <div className="dm-opt-row">
           <OptChip checked={mod.showMinLine} label="最低还款安全线" onToggle={() => onPatch({ showMinLine: !mod.showMinLine })} />
@@ -2580,26 +2311,24 @@ export function DashboardModuleOptionsDrawer({
         <div className="dm-opt-scope-note">仅统计信用卡账单（不含自定义账单与提醒）</div>
         <div className="dm-opt-row">
           <span className="dm-opt-label">图表风格：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.chartStyle === 'donut'} label="环形图+榜单" onClick={() => onPatch({ chartStyle: 'donut' })} />
-            <SegBtn active={mod.chartStyle === 'bars'} label="横向占比条" onClick={() => onPatch({ chartStyle: 'bars' })} />
-            <SegBtn active={mod.chartStyle === 'tiles'} label="比例磁贴" onClick={() => onPatch({ chartStyle: 'tiles' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-图表形态"} className="dm-choice-group" aria-label="图表形态" size="small" optionType="button" buttonStyle="solid"
+            value={mod.chartStyle}
+            options={[{ value: 'donut', label: "环形图+榜单" }, { value: 'bars', label: "横向占比条" }, { value: 'tiles', label: "比例磁贴" }]}
+            onChange={(event) => onPatch({ chartStyle: event.target.value })}
+          />
           <span className="dm-opt-label">统计口径：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.scope === 'unpaid'} label="当前待还" onClick={() => onPatch({ scope: 'unpaid' })} />
-            <SegBtn active={mod.scope === 'cycle'} label="本期账单" onClick={() => onPatch({ scope: 'cycle' })} />
-            <SegBtn active={mod.scope === '3m'} label="近3月" onClick={() => onPatch({ scope: '3m' })} />
-            <SegBtn active={mod.scope === '6m'} label="近6月" onClick={() => onPatch({ scope: '6m' })} />
-            <SegBtn active={mod.scope === 'ytd'} label="本年YTD" onClick={() => onPatch({ scope: 'ytd' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-统计口径"} className="dm-choice-group" aria-label="统计口径" size="small" optionType="button" buttonStyle="solid"
+            value={mod.scope}
+            options={[{ value: 'unpaid', label: "当前待还" }, { value: 'cycle', label: "本期账单" }, { value: '3m', label: "近3月" }, { value: '6m', label: "近6月" }, { value: 'ytd', label: "本年YTD" }]}
+            onChange={(event) => onPatch({ scope: event.target.value })}
+          />
         </div>
         <div className="dm-opt-row">
-          <div className="dm-seg-group">
-            <SegBtn active={mod.topN === 5} label="Top 5" onClick={() => onPatch({ topN: 5 })} />
-            <SegBtn active={mod.topN === 8} label="Top 8" onClick={() => onPatch({ topN: 8 })} />
-            <SegBtn active={mod.topN === 99} label="全部展开" onClick={() => onPatch({ topN: 99 })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-显示数量"} className="dm-choice-group" aria-label="显示数量" size="small" optionType="button" buttonStyle="solid"
+            value={mod.topN}
+            options={[{ value: 5, label: "Top 5" }, { value: 8, label: "Top 8" }, { value: 99, label: "全部展开" }]}
+            onChange={(event) => onPatch({ topN: event.target.value })}
+          />
           <OptChip checked={mod.showPct} label="占比%" onToggle={() => onPatch({ showPct: !mod.showPct })} />
           {mod.chartStyle !== 'tiles' && (
             <OptChip checked={mod.showCount} label="笔数" onToggle={() => onPatch({ showCount: !mod.showCount })} />
@@ -2617,11 +2346,11 @@ export function DashboardModuleOptionsDrawer({
       <div className="dm-edit-opts">
         <div className="dm-opt-row">
           <span className="dm-opt-label">条数：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.limit === 4} label="4笔" onClick={() => onPatch({ limit: 4 })} />
-            <SegBtn active={mod.limit === 5} label="5笔" onClick={() => onPatch({ limit: 5 })} />
-            <SegBtn active={mod.limit === 8} label="8笔" onClick={() => onPatch({ limit: 8 })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-显示数量"} className="dm-choice-group" aria-label="显示数量" size="small" optionType="button" buttonStyle="solid"
+            value={mod.limit}
+            options={[{ value: 4, label: "4笔" }, { value: 5, label: "5笔" }, { value: 8, label: "8笔" }]}
+            onChange={(event) => onPatch({ limit: event.target.value })}
+          />
           <OptChip checked={mod.showSummaryBar} label="未出账汇总栏" onToggle={() => onPatch({ showSummaryBar: !mod.showSummaryBar })} />
           <OptChip checked={mod.showOriginalCur} label="外币原币" onToggle={() => onPatch({ showOriginalCur: !mod.showOriginalCur })} />
           <OptChip checked={mod.showRefundTag} label="入账绿标" onToggle={() => onPatch({ showRefundTag: !mod.showRefundTag })} />
@@ -2636,29 +2365,23 @@ export function DashboardModuleOptionsDrawer({
       <div className="dm-edit-opts">
         <div className="dm-opt-row">
           <span className="dm-opt-label">视图风格：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.viewStyle === 'list'} label="标准清单" onClick={() => onPatch({ viewStyle: 'list' })} />
-            <SegBtn
-              active={mod.viewStyle === 'grid2' && !singleColForced}
-              disabled={singleColForced}
-              title={singleColHint}
-              label="双列磁贴"
-              onClick={() => onPatch({ viewStyle: 'grid2' })}
-            />
-            <SegBtn active={mod.viewStyle === 'timeline'} label="月度账期轴" onClick={() => onPatch({ viewStyle: 'timeline' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-展示方式"} className="dm-choice-group" aria-label="展示方式" size="small" optionType="button" buttonStyle="solid"
+            value={singleColForced && mod.viewStyle === 'grid2' ? '' : mod.viewStyle}
+            options={[{ value: 'list', label: "标准清单" }, { value: 'grid2', label: "双列磁贴", disabled: singleColForced, title: singleColHint }, { value: 'timeline', label: "月度账期轴" }]}
+            onChange={(event) => onPatch({ viewStyle: event.target.value })}
+          />
           <span className="dm-opt-label">范围：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.range === 'all'} label="全部" onClick={() => onPatch({ range: 'all' })} />
-            <SegBtn active={mod.range === '7'} label="7天内" onClick={() => onPatch({ range: '7' })} />
-            <SegBtn active={mod.range === '14'} label="14天内" onClick={() => onPatch({ range: '14' })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-日期范围"} className="dm-choice-group" aria-label="日期范围" size="small" optionType="button" buttonStyle="solid"
+            value={mod.range}
+            options={[{ value: 'all', label: "全部" }, { value: '7', label: "7天内" }, { value: '14', label: "14天内" }]}
+            onChange={(event) => onPatch({ range: event.target.value })}
+          />
           <span className="dm-opt-label">条数：</span>
-          <div className="dm-seg-group">
-            <SegBtn active={mod.limit === 4} label="4组" onClick={() => onPatch({ limit: 4 })} />
-            <SegBtn active={mod.limit === 6} label="6组" onClick={() => onPatch({ limit: 6 })} />
-            <SegBtn active={mod.limit === 10} label="10组" onClick={() => onPatch({ limit: 10 })} />
-          </div>
+          <Radio.Group name={"dashboard-options-" + mod.id + "-显示数量"} className="dm-choice-group" aria-label="显示数量" size="small" optionType="button" buttonStyle="solid"
+            value={mod.limit}
+            options={[{ value: 4, label: "4组" }, { value: 6, label: "6组" }, { value: 10, label: "10组" }]}
+            onChange={(event) => onPatch({ limit: event.target.value })}
+          />
         </div>
         <div className="dm-opt-row">
           <OptChip checked={mod.showDuePreview} label="预计还款日" onToggle={() => onPatch({ showDuePreview: !mod.showDuePreview })} />
@@ -2673,20 +2396,11 @@ export function DashboardModuleOptionsDrawer({
   return (
     <div className="dm-edit-opts">
       <div className="dm-opt-row">
-        <div className="dm-seg-group">
-          <SegBtn
-            active={mod.viewStyle === 'grid' && !singleColForced}
-            disabled={singleColForced}
-            title={singleColHint}
-            label="双栏指标卡"
-            onClick={() => onPatch({ viewStyle: 'grid' })}
-          />
-          <SegBtn
-            active={mod.viewStyle === 'compact' || singleColForced}
-            label="单列紧凑"
-            onClick={() => onPatch({ viewStyle: 'compact' })}
-          />
-        </div>
+        <Radio.Group name={"dashboard-options-" + mod.id + "-展示方式"} className="dm-choice-group" aria-label="展示方式" size="small" optionType="button" buttonStyle="solid"
+          value={singleColForced ? 'compact' : mod.viewStyle}
+          options={[{ value: 'grid', label: "双栏指标卡", disabled: singleColForced, title: singleColHint }, { value: 'compact', label: "单列紧凑" }]}
+          onChange={(event) => onPatch({ viewStyle: event.target.value })}
+        />
         <OptChip checked={mod.showCardStruct} label="卡片结构" onToggle={() => onPatch({ showCardStruct: !mod.showCardStruct })} />
         <OptChip checked={mod.showMailHealth} label="邮箱健康" onToggle={() => onPatch({ showMailHealth: !mod.showMailHealth })} />
         <OptChip checked={mod.showPushStats} label="提醒与推送" onToggle={() => onPatch({ showPushStats: !mod.showPushStats })} />

@@ -27,10 +27,20 @@ export interface MobileFlowNavigationOptions {
   state?: unknown;
 }
 
+export interface MobilePageHeader {
+  id: string;
+  pathname: string;
+  leadingText: string;
+  actionLabel: string;
+  tourId?: string;
+  onAction: () => void;
+}
+
 interface MobileShellValue {
   flow: MobileFlowMeta | null;
   registerFlow: (flow: MobileFlowMeta) => () => void;
   navigateFromFlow: (to: string, options?: MobileFlowNavigationOptions) => void;
+  registerHeader: (header: MobilePageHeader) => () => void;
 }
 
 export const MobileShellContext = createContext<MobileShellValue | null>(null);

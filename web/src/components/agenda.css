@@ -216,8 +216,6 @@
   .agenda-row-actions .ant-btn { min-height: 44px; }
 }
 
-.agenda-more-sheet { padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); }
-.agenda-more-sheet section { display: grid; gap: 12px; }
 @media (width < 1024px) {
   .bill-center .agenda-navigation { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
   .bill-center .agenda-navigation > .ant-segmented { grid-column: 1 / -1; }
@@ -232,3 +230,7 @@
   .bill-center .agenda-toolbar > .ant-segmented .ant-segmented-item { flex: 1 0 auto; }
   .bill-center .agenda-toolbar > .ant-segmented .ant-segmented-item-label { padding-inline: 7px; font-size: 14px; }
 }
+
+.agenda-history-collapse.ant-collapse { display: grid; gap: 12px; }
+.agenda-history-label { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.agenda-history-collapse .ant-collapse-title { min-width: 0; }
