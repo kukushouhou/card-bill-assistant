@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Alert, Button, Popover, Progress, Radio, Segmented, Select, Spin, Tag } from 'antd';
 import type {
   BillRow,
@@ -21,12 +21,13 @@ import type {
   DashboardWork,
   TrendItem,
 } from '../api/types';
-import { currencyPrefix, formatMoney } from '../lib/money';
+import { formatCompactMoney } from '../lib/money';
 import { overdueText } from '../lib/overdue';
 import { hasMetMinimumPayment, paidAmountOf } from '../lib/billPayment';
 import { displayDate, displayPeriod } from '../lib/displayDate';
 import { paymentTarget } from '../lib/billNavigation';
 import { paymentKey, usePaymentOperations } from '../lib/paymentOperations';
+import AnimatedMoney, { AnimatedCompactMoney, AnimatedCount, NumberFlowGroup } from './AnimatedNumber';
 import PaymentAction from './PaymentAction';
 import BillAnnualFeeTag from './BillAnnualFeeTag';
 import TrendChart from './TrendChart';
@@ -35,10 +36,9 @@ import { DashboardColumnChart, DashboardDonutChart } from './DashboardCharts';
 const DEFAULT_PALETTE = ['#275da8', '#2e8b6e', '#d47a22', '#6c5ce7', '#c24168', '#0984e3', '#636e72'];
 const SHANGHAI_YMD_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
 
-/** 保留统一金额格式，仅在千分位分隔处提供换行机会，避免拆开最后的小数。 */
-function renderMoney(amount: number, currency: string) {
-  const groups = formatMoney(amount, currency).split(',');
-  return groups.map((group, index) => <Fragment key={index}>{index > 0 && <wbr />}{group}{index < groups.length - 1 ? ',' : ''}</Fragment>);
+/** 保留统一金额格式并启用逐位滚轮翻牌动画。 */
+function renderMoney(amount: number, currency: string, prefix?: string) {
+  return <AnimatedMoney amount={amount} currency={currency} prefix={prefix} />;
 }
 
 /** 统一按上海业务时区提取 YYYY-MM-DD，杜绝 UTC ISO 字符串直接截取导致日期早算 1 天。 */
@@ -91,16 +91,8 @@ function buildDistinctPalette(raw?: string[]): string[] {
   return out.length >= 2 ? out : DEFAULT_PALETTE;
 }
 
-function fmtCompact(amount: number, currency = 'CNY'): string {
-  const abs = Math.abs(amount);
-  const code = currency.toUpperCase();
-  if (abs >= 10000) {
-    const prefix = currencyPrefix(code);
-    const sep = /[¥$€£]$/.test(prefix) ? '' : ' ';
-    const digits = code === 'JPY' || code === 'KRW' ? 1 : 2;
-    return `${amount < 0 ? '-' : ''}${prefix}${sep}${(abs / 10000).toFixed(digits)}万`;
-  }
-  return formatMoney(amount, code);
+function fmtCompact(amount: number, currency = 'CNY'): ReactNode {
+  return <AnimatedCompactMoney amount={amount} currency={currency} />;
 }
 
 function shortMd(dateStr: string): string {
@@ -272,7 +264,7 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
       : rawPaidPct;
 
   // 组装用户勾选的指标池（inlineVal 供紧凑单行与分栏磁贴等不含副文案的视图使用，确保外币与异常原因自洽）
-  const metrics: Array<{ label: string; val: string; inlineVal?: string; sub: string; urgent?: boolean }> = [];
+  const metrics: Array<{ label: string; val: ReactNode; inlineVal?: ReactNode; sub: ReactNode; urgent?: boolean }> = [];
   if (mod.mNextDue && work) {
     const firstBill = work.bills[0];
     if (firstBill) {
@@ -323,14 +315,14 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
     const sum7 = w7Cny.reduce((s, b) => s + (b.remainingAmount ?? 0), 0);
     metrics.push({
       label: '近7天需还',
-      val: sum7 === 0 && w7Fx > 0 ? `${w7Fx} 笔外币` : formatMoney(sum7, 'CNY'),
+      val: sum7 === 0 && w7Fx > 0 ? <AnimatedCount value={w7Fx} suffix=" 笔外币" /> : <AnimatedMoney amount={sum7} currency="CNY" />,
       inlineVal:
         w7Fx > 0
           ? sum7 > 0
-            ? `${formatMoney(sum7, 'CNY')} +${w7Fx}笔外币`
-            : `${w7Fx} 笔外币待还`
-          : formatMoney(sum7, 'CNY'),
-      sub: w7Fx > 0 ? `${w7Cny.length} 笔人民币 · 另 ${w7Fx} 笔外币` : `${w7Cny.length} 笔到期`,
+            ? <><AnimatedMoney amount={sum7} currency="CNY" /> <AnimatedCount value={w7Fx} prefix="+" suffix="笔外币" /></>
+            : <AnimatedCount value={w7Fx} suffix=" 笔外币待还" />
+          : <AnimatedMoney amount={sum7} currency="CNY" />,
+      sub: w7Fx > 0 ? <><AnimatedCount value={w7Cny.length} suffix=" 笔人民币" /> · 另 <AnimatedCount value={w7Fx} suffix=" 笔外币" /></> : <AnimatedCount value={w7Cny.length} suffix=" 笔到期" />,
       urgent: overdueCount > 0,
     });
   }
@@ -341,14 +333,14 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
     const sum14 = w14Cny.reduce((s, b) => s + (b.remainingAmount ?? 0), 0);
     metrics.push({
       label: '近14天需还',
-      val: sum14 === 0 && w14Fx > 0 ? `${w14Fx} 笔外币` : formatMoney(sum14, 'CNY'),
+      val: sum14 === 0 && w14Fx > 0 ? <AnimatedCount value={w14Fx} suffix=" 笔外币" /> : <AnimatedMoney amount={sum14} currency="CNY" />,
       inlineVal:
         w14Fx > 0
           ? sum14 > 0
-            ? `${formatMoney(sum14, 'CNY')} +${w14Fx}笔外币`
-            : `${w14Fx} 笔外币待还`
-          : formatMoney(sum14, 'CNY'),
-      sub: w14Fx > 0 ? `${w14Cny.length} 笔人民币 · 另 ${w14Fx} 笔外币` : `${w14Cny.length} 笔到期`,
+            ? <><AnimatedMoney amount={sum14} currency="CNY" /> <AnimatedCount value={w14Fx} prefix="+" suffix="笔外币" /></>
+            : <AnimatedCount value={w14Fx} suffix=" 笔外币待还" />
+          : <AnimatedMoney amount={sum14} currency="CNY" />,
+      sub: w14Fx > 0 ? <><AnimatedCount value={w14Cny.length} suffix=" 笔人民币" /> · 另 <AnimatedCount value={w14Fx} suffix=" 笔外币" /></> : <AnimatedCount value={w14Cny.length} suffix=" 笔到期" />,
     });
   }
   if (mod.mMinPay && cp) {
@@ -358,31 +350,31 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
     if (cp.minRemainCny > 0) {
       metrics.push({
         label: '剩余最低还款',
-        val: formatMoney(cp.minRemainCny, 'CNY'),
+        val: <AnimatedMoney amount={cp.minRemainCny} currency="CNY" />,
         inlineVal:
           foreignUnmet > 0
-            ? `${formatMoney(cp.minRemainCny, 'CNY')} +${foreignUnmet}外币`
-            : formatMoney(cp.minRemainCny, 'CNY'),
+            ? <><AnimatedMoney amount={cp.minRemainCny} currency="CNY" /> <AnimatedCount value={foreignUnmet} prefix="+" suffix="外币" /></>
+            : <AnimatedMoney amount={cp.minRemainCny} currency="CNY" />,
         sub:
           foreignUnmet > 0
-            ? `另 ${foreignUnmet} 笔外币最低待还`
+            ? <>另 <AnimatedCount value={foreignUnmet} suffix=" 笔外币最低待还" /></>
             : unknownMin > 0
-              ? `另 ${unknownMin} 张卡未标最低`
+              ? <>另 <AnimatedCount value={unknownMin} suffix=" 张卡未标最低" /></>
               : '防逾期底线',
         urgent: true,
       });
     } else if (foreignUnmet > 0) {
       metrics.push({
         label: '剩余最低还款',
-        val: `${foreignUnmet} 笔外币最低待还`,
-        sub: unknownMin > 0 ? `另 ${unknownMin} 张卡未标注最低额` : '人民币账单最低已满足',
+        val: <AnimatedCount value={foreignUnmet} suffix=" 笔外币最低待还" />,
+        sub: unknownMin > 0 ? <>另 <AnimatedCount value={unknownMin} suffix=" 张卡未标注最低额" /></> : '人民币账单最低已满足',
         urgent: true,
       });
     } else if (unknownMin > 0) {
       metrics.push({
         label: '剩余最低还款',
         val: knownMin > 0 ? '已知最低已满足' : '未标最低额',
-        sub: `${unknownMin} 张卡未标注最低额`,
+        sub: <AnimatedCount value={unknownMin} suffix=" 张卡未标注最低额" />,
         urgent: false,
       });
     } else {
@@ -400,16 +392,16 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
     const fxCnt = Math.max(0, totalCnt - cnyCnt);
     metrics.push({
       label: '未出账实时消费',
-      val: formatMoney(insights.transactions.unbilledNetCny, 'CNY'),
+      val: <AnimatedMoney amount={insights.transactions.unbilledNetCny} currency="CNY" />,
       inlineVal:
         fxCnt > 0
-          ? `${formatMoney(insights.transactions.unbilledNetCny, 'CNY')} +${fxCnt}笔外币`
-          : formatMoney(insights.transactions.unbilledNetCny, 'CNY'),
-      sub: fxCnt > 0 ? `人民币 ${cnyCnt} 笔 · 外币 ${fxCnt} 笔` : `日度流水 ${cnyCnt} 笔`,
+          ? <><AnimatedMoney amount={insights.transactions.unbilledNetCny} currency="CNY" /> <AnimatedCount value={fxCnt} prefix="+" suffix="笔外币" /></>
+          : <AnimatedMoney amount={insights.transactions.unbilledNetCny} currency="CNY" />,
+      sub: fxCnt > 0 ? <>人民币 <AnimatedCount value={cnyCnt} suffix=" 笔" /> · 外币 <AnimatedCount value={fxCnt} suffix=" 笔" /></> : <>日度流水 <AnimatedCount value={cnyCnt} suffix=" 笔" /></>,
     });
   }
   if (mod.mMonthPaid && cp) {
-    metrics.push({ label: '本月已还累计', val: formatMoney(cp.monthPaidCny, 'CNY'), sub: '含结清与部分还款' });
+    metrics.push({ label: '本月已还累计', val: <AnimatedMoney amount={cp.monthPaidCny} currency="CNY" />, sub: '含结清与部分还款' });
   }
   if (mod.mYtd && cp) {
     metrics.push({ label: '本年累计(YTD)', val: fmtCompact(cp.ytdCny, 'CNY'), sub: '当年累计账单' });
@@ -418,12 +410,12 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
     const errCnt = insights?.systemHealth.mail.errorCount ?? 0;
     metrics.push({
       label: '卡档与邮箱状态',
-      val: `启用 ${summary.cards.active}/${summary.cards.total} 张`,
+      val: <>启用 <AnimatedCount value={summary.cards.active} />/<AnimatedCount value={summary.cards.total} suffix=" 张" /></>,
       inlineVal:
         errCnt > 0
-          ? `启用 ${summary.cards.active}/${summary.cards.total} · ${errCnt}封异常`
-          : `启用 ${summary.cards.active}/${summary.cards.total} 张`,
-      sub: errCnt > 0 ? `${errCnt} 封邮件解析异常` : `${summary.email.enabled} 个邮箱启用`,
+          ? <>启用 <AnimatedCount value={summary.cards.active} />/<AnimatedCount value={summary.cards.total} /> · <AnimatedCount value={errCnt} suffix="封异常" /></>
+          : <>启用 <AnimatedCount value={summary.cards.active} />/<AnimatedCount value={summary.cards.total} suffix=" 张" /></>,
+      sub: errCnt > 0 ? <AnimatedCount value={errCnt} suffix=" 封邮件解析异常" /> : <AnimatedCount value={summary.email.enabled} suffix=" 个邮箱启用" />,
       urgent: errCnt > 0,
     });
   }
@@ -449,39 +441,41 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
               </button>
             </div>
 
-            <div className="dm-hero-amounts">
-              <strong className={`dashboard-currency-value dm-hero-main-amt${compactCol ? ' is-compact' : ''}`}>
-                {renderMoney(cnyTotal, 'CNY')}
-              </strong>
-              {foreignTotals.map((f) => (
-                <span key={f.currency} className="dashboard-currency-value dm-hero-sub-amt">
-                  + {renderMoney(f.unpaidTotal, f.currency)}
-                </span>
-              ))}
-            </div>
-
-            <div className="dm-hero-pills">
-              <span className="dm-hero-pill">{unpaidCount} 笔待还</span>
-              {overdueCount > 0 && (
-                <span className={odPillClass}>
-                  <i className="dm-pill-dot" aria-hidden="true" />
-                  {overdueCount} 笔逾期
-                </span>
-              )}
-              {missingCardCount > 0 && <span className="dm-hero-pill">{missingCardCount} 笔未取得账单</span>}
-              {pendingCustomAmtCount > 0 && <span className="dm-hero-pill">{pendingCustomAmtCount} 笔金额待填写</span>}
-              {fallbackUnknownCount > 0 && <span className="dm-hero-pill">{fallbackUnknownCount} 笔待确认</span>}
-            </div>
-
-            {mod.mProgress && hasProgressData && (
-              <div className="dm-hero-progress">
-                <div className="dm-row-between dm-hero-progress-meta">
-                  <span>本期已还 {fmtCompact(paidTotalCny, 'CNY')}</span>
-                  <strong>{paidPct}%</strong>
-                </div>
-                <Progress aria-label="本期还款进度" percent={paidPct} showInfo={false} status="normal" size="small" strokeColor="currentColor" />
+            <NumberFlowGroup>
+              <div className="dm-hero-amounts">
+                <strong className={`dashboard-currency-value dm-hero-main-amt${compactCol ? ' is-compact' : ''}`}>
+                  {renderMoney(cnyTotal, 'CNY')}
+                </strong>
+                {foreignTotals.map((f) => (
+                  <span key={f.currency} className="dashboard-currency-value dm-hero-sub-amt">
+                    {renderMoney(f.unpaidTotal, f.currency, '+ ')}
+                  </span>
+                ))}
               </div>
-            )}
+
+              <div className="dm-hero-pills">
+                <span className="dm-hero-pill"><AnimatedCount value={unpaidCount} suffix=" 笔待还" /></span>
+                {overdueCount > 0 && (
+                  <span className={odPillClass}>
+                    <i className="dm-pill-dot" aria-hidden="true" />
+                    <AnimatedCount value={overdueCount} suffix=" 笔逾期" />
+                  </span>
+                )}
+                {missingCardCount > 0 && <span className="dm-hero-pill"><AnimatedCount value={missingCardCount} suffix=" 笔未取得账单" /></span>}
+                {pendingCustomAmtCount > 0 && <span className="dm-hero-pill"><AnimatedCount value={pendingCustomAmtCount} suffix=" 笔金额待填写" /></span>}
+                {fallbackUnknownCount > 0 && <span className="dm-hero-pill"><AnimatedCount value={fallbackUnknownCount} suffix=" 笔待确认" /></span>}
+              </div>
+
+              {mod.mProgress && hasProgressData && (
+                <div className="dm-hero-progress">
+                  <div className="dm-row-between dm-hero-progress-meta">
+                    <span>本期已还 {fmtCompact(paidTotalCny, 'CNY')}</span>
+                    <strong><AnimatedCount value={paidPct} maxFractionDigits={1} suffix="%" /></strong>
+                  </div>
+                  <Progress aria-label="本期还款进度" percent={paidPct} showInfo={false} status="normal" size="small" strokeColor="currentColor" />
+                </div>
+              )}
+            </NumberFlowGroup>
 
             {metrics.length > 0 &&
               (mod.digestLayout === 'grid' ? (
@@ -521,45 +515,47 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
     return (
       <Spin spinning={ctx.statsLoading && !summary}>
         <section className="dm-card dm-pad dm-stack" aria-label="核心概览">
-          <div className="dm-row-between">
-            <div className="dm-inline-tags">
-              <span className="dm-sec-label">当前待还</span>
-              <span className="dm-tag">{unpaidCount} 笔</span>
-              {overdueCount > 0 && (
-                <span className={surfaceOverdueClass}>
-                  {overduePill === 'dot' && <i className="dm-pill-dot" aria-hidden="true" />}
-                  {overdueCount} 笔逾期
-                </span>
-              )}
-              {missingCardCount > 0 && <span className="dm-tag dm-tag-muted">{missingCardCount} 笔未取得账单</span>}
-              {pendingCustomAmtCount > 0 && <span className="dm-tag dm-tag-warn">{pendingCustomAmtCount} 笔金额待填</span>}
-              {fallbackUnknownCount > 0 && <span className="dm-tag dm-tag-warn">{fallbackUnknownCount} 笔待确认</span>}
-            </div>
-            <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/bills')}>
-              全部账单 ›
-            </button>
-          </div>
-
-          <div className="dm-clean-amounts">
-            <strong className="dashboard-currency-value dm-clean-main-amt">{renderMoney(cnyTotal, 'CNY')}</strong>
-            {foreignTotals.map((f) => (
-              <span key={f.currency} className="dashboard-currency-value dm-clean-sub-amt">
-                + {renderMoney(f.unpaidTotal, f.currency)}
-              </span>
-            ))}
-          </div>
-
-          {mod.mProgress && hasProgressData && (
-            <div className="dm-progress-block">
-              <div className="dm-row-between dm-muted-xs">
-                <span>
-                  本期已还 {fmtCompact(paidTotalCny)} / 应还 {fmtCompact(billedTotalCny)}
-                </span>
-                <strong className="dm-primary-txt">{paidPct}%</strong>
+          <NumberFlowGroup>
+            <div className="dm-row-between">
+              <div className="dm-inline-tags">
+                <span className="dm-sec-label">当前待还</span>
+                <span className="dm-tag"><AnimatedCount value={unpaidCount} suffix=" 笔" /></span>
+                {overdueCount > 0 && (
+                  <span className={surfaceOverdueClass}>
+                    {overduePill === 'dot' && <i className="dm-pill-dot" aria-hidden="true" />}
+                    <AnimatedCount value={overdueCount} suffix=" 笔逾期" />
+                  </span>
+                )}
+                {missingCardCount > 0 && <span className="dm-tag dm-tag-muted"><AnimatedCount value={missingCardCount} suffix=" 笔未取得账单" /></span>}
+                {pendingCustomAmtCount > 0 && <span className="dm-tag dm-tag-warn"><AnimatedCount value={pendingCustomAmtCount} suffix=" 笔金额待填" /></span>}
+                {fallbackUnknownCount > 0 && <span className="dm-tag dm-tag-warn"><AnimatedCount value={fallbackUnknownCount} suffix=" 笔待确认" /></span>}
               </div>
-              <Progress aria-label="本期还款进度" percent={paidPct} showInfo={false} status="normal" size="small" />
+              <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/bills')}>
+                全部账单 ›
+              </button>
             </div>
-          )}
+
+            <div className="dm-clean-amounts">
+              <strong className="dashboard-currency-value dm-clean-main-amt">{renderMoney(cnyTotal, 'CNY')}</strong>
+              {foreignTotals.map((f) => (
+                <span key={f.currency} className="dashboard-currency-value dm-clean-sub-amt">
+                  {renderMoney(f.unpaidTotal, f.currency, '+ ')}
+                </span>
+              ))}
+            </div>
+
+            {mod.mProgress && hasProgressData && (
+              <div className="dm-progress-block">
+                <div className="dm-row-between dm-muted-xs">
+                  <span>
+                    本期已还 {fmtCompact(paidTotalCny)} / 应还 {fmtCompact(billedTotalCny)}
+                  </span>
+                  <strong className="dm-primary-txt"><AnimatedCount value={paidPct} maxFractionDigits={1} suffix="%" /></strong>
+                </div>
+                <Progress aria-label="本期还款进度" percent={paidPct} showInfo={false} status="normal" size="small" />
+              </div>
+            )}
+          </NumberFlowGroup>
 
           {metrics.length > 0 && (
             <div className={`${gridClass} dm-clean-digest`}>
@@ -581,59 +577,61 @@ function StatsModuleCard({ mod, ctx }: { mod: DashboardStatsModule; ctx: ModuleR
   return (
     <Spin spinning={ctx.statsLoading && !summary}>
       <section className="dm-card dm-pad dm-stack" aria-label="核心概览">
-        <div className="dm-row-between">
-          <div className="dm-inline-tags">
-            <span className="dm-sec-label">核心概览</span>
-            {overdueCount > 0 && (
-              <span className={surfaceOverdueClass}>
-                {overduePill === 'dot' && <i className="dm-pill-dot" aria-hidden="true" />}
-                {overdueCount} 笔逾期
-              </span>
-            )}
-            {missingCardCount > 0 && <span className="dm-tag dm-tag-muted">{missingCardCount} 笔未取得账单</span>}
-            {pendingCustomAmtCount > 0 && <span className="dm-tag dm-tag-warn">{pendingCustomAmtCount} 笔金额待填</span>}
-            {fallbackUnknownCount > 0 && <span className="dm-tag dm-tag-warn">{fallbackUnknownCount} 笔待确认</span>}
-          </div>
-          <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/bills')}>
-            全部账单 ›
-          </button>
-        </div>
-        <div className="dm-tiles-top">
-          <div
-            role="button"
-            tabIndex={0}
-            className="dm-tile-primary dm-pointer"
-            onClick={() => ctx.onNavigate('/bills')}
-            onKeyDown={(e) => handleKeyActivate(e, () => ctx.onNavigate('/bills'))}
-          >
-            <div className="dm-tile-kicker">当前待还 ({unpaidCount}笔)</div>
-            <div className="dashboard-currency-value dm-tile-big">{renderMoney(cnyTotal, 'CNY')}</div>
-            <div className="dm-muted-xs">
-              {foreignTotals.length > 0 ? (
-                foreignTotals.map((f, idx) => (
-                  <span key={f.currency} className="dashboard-currency-value">
-                    {idx > 0 ? ' · ' : ''}
-                    {renderMoney(f.unpaidTotal, f.currency)}
-                  </span>
-                ))
-              ) : pendingSummaryLabel ? (
-                `人民币汇总 · ${pendingSummaryLabel}`
-              ) : (
-                '人民币汇总'
+        <NumberFlowGroup>
+          <div className="dm-row-between">
+            <div className="dm-inline-tags">
+              <span className="dm-sec-label">核心概览</span>
+              {overdueCount > 0 && (
+                <span className={surfaceOverdueClass}>
+                  {overduePill === 'dot' && <i className="dm-pill-dot" aria-hidden="true" />}
+                  <AnimatedCount value={overdueCount} suffix=" 笔逾期" />
+                </span>
               )}
+              {missingCardCount > 0 && <span className="dm-tag dm-tag-muted"><AnimatedCount value={missingCardCount} suffix=" 笔未取得账单" /></span>}
+              {pendingCustomAmtCount > 0 && <span className="dm-tag dm-tag-warn"><AnimatedCount value={pendingCustomAmtCount} suffix=" 笔金额待填" /></span>}
+              {fallbackUnknownCount > 0 && <span className="dm-tag dm-tag-warn"><AnimatedCount value={fallbackUnknownCount} suffix=" 笔待确认" /></span>}
+            </div>
+            <button type="button" className="dm-text-link" onClick={() => ctx.onNavigate('/bills')}>
+              全部账单 ›
+            </button>
+          </div>
+          <div className="dm-tiles-top">
+            <div
+              role="button"
+              tabIndex={0}
+              className="dm-tile-primary dm-pointer"
+              onClick={() => ctx.onNavigate('/bills')}
+              onKeyDown={(e) => handleKeyActivate(e, () => ctx.onNavigate('/bills'))}
+            >
+              <div className="dm-tile-kicker">当前待还 (<AnimatedCount value={unpaidCount} suffix="笔" />)</div>
+              <div className="dashboard-currency-value dm-tile-big">{renderMoney(cnyTotal, 'CNY')}</div>
+              <div className="dm-muted-xs">
+                {foreignTotals.length > 0 ? (
+                  foreignTotals.map((f, idx) => (
+                    <span key={f.currency} className="dashboard-currency-value">
+                      {idx > 0 ? ' · ' : ''}
+                      {renderMoney(f.unpaidTotal, f.currency)}
+                    </span>
+                  ))
+                ) : pendingSummaryLabel ? (
+                  `人民币汇总 · ${pendingSummaryLabel}`
+                ) : (
+                  '人民币汇总'
+                )}
+              </div>
+            </div>
+            <div className="dm-tile-neutral">
+              <div className="dm-muted-xs">逾期 / 结清率</div>
+              <div className={`dm-tile-big ${overdueCount > 0 ? 'dm-danger-txt' : 'dm-success-txt'}`}>
+                <AnimatedCount value={overdueCount} suffix=" 逾期" />
+                {hasProgressData ? <> · <AnimatedCount value={paidPct} maxFractionDigits={1} suffix="%" /></> : ''}
+              </div>
+              <div className="dm-muted-xs">
+                {hasProgressData ? <>已还 {fmtCompact(paidTotalCny)}</> : '正在汇总进度'}
+              </div>
             </div>
           </div>
-          <div className="dm-tile-neutral">
-            <div className="dm-muted-xs">逾期 / 结清率</div>
-            <div className={`dm-tile-big ${overdueCount > 0 ? 'dm-danger-txt' : 'dm-success-txt'}`}>
-              {overdueCount > 0 ? `${overdueCount} 逾期` : '0 逾期'}
-              {hasProgressData ? ` · ${paidPct}%` : ''}
-            </div>
-            <div className="dm-muted-xs">
-              {hasProgressData ? `已还 ${fmtCompact(paidTotalCny)}` : '正在汇总进度'}
-            </div>
-          </div>
-        </div>
+        </NumberFlowGroup>
         {metrics.length > 0 && (
           <div className={gridClass}>
             {metrics.map((m) => (
@@ -836,20 +834,18 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
                 <div className="dm-readout-bar">
                   <div className="dm-inline-tags">
                     <span className="dm-muted-xs">{displayPeriod(lineActive.period)}</span>
-                    <strong className="dm-readout-amt">{formatMoney(lineActive.total, cur)}</strong>
-                    {mod.showCount && <span className="dm-muted-xs">· {lineActive.count} 笔</span>}
+                    <strong className="dm-readout-amt"><AnimatedMoney amount={lineActive.total} currency={cur} /></strong>
+                    {mod.showCount && <span className="dm-muted-xs">· <AnimatedCount value={lineActive.count} suffix=" 笔" /></span>}
                   </div>
                   <div className="dm-inline-tags dm-tabular">
                     {mod.showMom && lineMomPct != null && (
                       <span className={lineMomPct > 0 ? 'dm-danger-txt dm-xs' : 'dm-success-txt dm-xs'}>
-                        环比 {lineMomPct > 0 ? '+' : ''}
-                        {lineMomPct.toFixed(1)}%
+                        环比 <AnimatedCount value={lineMomPct} prefix={lineMomPct > 0 ? '+' : undefined} minFractionDigits={1} maxFractionDigits={1} suffix="%" />
                       </span>
                     )}
                     {mod.showYoy && lineYoyPct != null && (
                       <span className={lineYoyPct > 0 ? 'dm-danger-txt dm-xs' : 'dm-success-txt dm-xs'}>
-                        同比 {lineYoyPct > 0 ? '+' : ''}
-                        {lineYoyPct.toFixed(1)}%
+                        同比 <AnimatedCount value={lineYoyPct} prefix={lineYoyPct > 0 ? '+' : undefined} minFractionDigits={1} maxFractionDigits={1} suffix="%" />
                       </span>
                     )}
                   </div>
@@ -861,7 +857,7 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
               {mod.showSummaryStrip && lineMaxItem && lineMinItem && (
                 <div className={`dm-stat-strip ${ctx.compactCol ? 'dm-cols-2' : 'dm-cols-4'}`}>
                   <div className="dm-stat-cell">
-                    <span className="dm-muted-xs">区间累计({lineSumCount}笔)</span>
+                    <span className="dm-muted-xs">区间累计(<AnimatedCount value={lineSumCount} suffix="笔" />)</span>
                     <strong className="dm-truncate">{fmtCompact(lineSumTotal, cur)}</strong>
                   </div>
                   <div className="dm-stat-cell">
@@ -892,20 +888,18 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
                   options={series.map((item) => ({ value: item.period, label: displayPeriod(item.period) }))}
                   onChange={(period) => setSelIdx(series.findIndex((item) => item.period === period))}
                 />
-                <strong className="dm-readout-amt">{formatMoney(active.displayTotal, cur)}</strong>
-                {mod.showCount && <span className="dm-muted-xs">· {active.count} 笔</span>}
+                <strong className="dm-readout-amt"><AnimatedMoney amount={active.displayTotal} currency={cur} /></strong>
+                {mod.showCount && <span className="dm-muted-xs">· <AnimatedCount value={active.count} suffix=" 笔" /></span>}
               </div>
               <div className="dm-inline-tags dm-tabular">
                 {mod.showMom && momPct != null && (
                   <span className={momPct > 0 ? 'dm-danger-txt dm-xs' : 'dm-success-txt dm-xs'}>
-                    环比 {momPct > 0 ? '+' : ''}
-                    {momPct.toFixed(1)}%
+                    环比 <AnimatedCount value={momPct} prefix={momPct > 0 ? '+' : undefined} minFractionDigits={1} maxFractionDigits={1} suffix="%" />
                   </span>
                 )}
                 {mod.showYoy && active.yoyPct != null && (
                   <span className={active.yoyPct > 0 ? 'dm-danger-txt dm-xs' : 'dm-success-txt dm-xs'}>
-                    同比 {active.yoyPct > 0 ? '+' : ''}
-                    {active.yoyPct.toFixed(1)}%
+                    同比 <AnimatedCount value={active.yoyPct} prefix={active.yoyPct > 0 ? '+' : undefined} minFractionDigits={1} maxFractionDigits={1} suffix="%" />
                   </span>
                 )}
               </div>
@@ -923,7 +917,7 @@ function TrendModuleCard({ mod, ctx }: { mod: DashboardTrendModule; ctx: ModuleR
             {mod.showSummaryStrip && maxItem && minItem && (
               <div className={`dm-stat-strip ${ctx.compactCol ? 'dm-cols-2' : 'dm-cols-4'}`}>
                 <div className="dm-stat-cell">
-                  <span className="dm-muted-xs">区间累计({sumCount}笔)</span>
+                  <span className="dm-muted-xs">区间累计(<AnimatedCount value={sumCount} suffix="笔" />)</span>
                   <strong className="dm-truncate">{fmtCompact(sumTotal, cur)}</strong>
                 </div>
                 <div className="dm-stat-cell">
@@ -1118,8 +1112,7 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
       <span className="dm-warn-txt dm-xs-bold">金额待填写</span>
     ) : (
       <strong className={`dm-todo-amt dm-tabular${urgent ? ' dm-danger-txt' : ''}`}>
-        {paidAmt > 0 ? '剩 ' : ''}
-        {formatMoney(b.remainingAmount, b.currency)}
+        <AnimatedMoney amount={b.remainingAmount} currency={b.currency} prefix={paidAmt > 0 ? '剩 ' : ''} />
       </strong>
     );
 
@@ -1163,7 +1156,7 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
             <div className="dm-todo-sub">
               <span className={`dm-tabular ${dueTone}`}>{dueHintText(entry.dueDate, refDate, entry.daysOverdue, metMin)}</span>
               {mod.showMinPay && minRemain > 0 && (
-                <span className="dm-warn-txt dm-tabular">· 最低剩 {formatMoney(minRemain, b.currency)}</span>
+                <span className="dm-warn-txt dm-tabular">· 最低剩 <AnimatedMoney amount={minRemain} currency={b.currency} /></span>
               )}
               {mod.showNote && b.note && <span className="dm-truncate">· {b.note}</span>}
             </div>
@@ -1171,7 +1164,7 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
             {mod.showProgress && pct > 0 && (
               <div className="dm-mini-progress">
                 <Progress aria-label="账单还款进度" percent={pct} showInfo={false} status="normal" size="small" />
-                <span className="dm-muted-xs dm-tabular">已还 {pct}%</span>
+                <span className="dm-muted-xs dm-tabular">已还 <AnimatedCount value={pct} suffix="%" /></span>
               </div>
             )}
           </div>
@@ -1193,7 +1186,7 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
         <div className="dm-card-head">
           <div className="dm-inline-tags">
             <h3 className="dm-card-title">待还与待办</h3>
-            <span className="dm-tag dm-tabular">{filtered.length} 项</span>
+            <span className="dm-tag dm-tabular"><AnimatedCount value={filtered.length} suffix=" 项" /></span>
           </div>
           <div className="dm-inline-tags">
             <Segmented name={"dashboard-view-" + mod.id + "-排序方式"} aria-label="排序方式" size="small" value={mod.sortBy}
@@ -1266,7 +1259,7 @@ function UnpaidModuleCard({ mod, ctx }: { mod: DashboardUnpaidModule; ctx: Modul
                 <div key={g.label}>
                   <div className={`dm-group-bar ${g.tone}`}>
                     <span>{g.label}</span>
-                    <span className="dm-tabular">{g.items.length} 项</span>
+                    <span className="dm-tabular"><AnimatedCount value={g.items.length} suffix=" 项" /></span>
                   </div>
                   <div className="dm-divide">{g.items.map(renderEntryRow)}</div>
                 </div>
@@ -1418,7 +1411,7 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
         <div className="dm-soft-box dm-stack-xs">
           <div className="dm-row-between dm-wrap dm-tabular">
             <span className="dm-xs-bold">
-              本期完成率 <strong className="dm-primary-txt">{paidPct}%</strong>
+              本期完成率 <strong className="dm-primary-txt"><AnimatedCount value={paidPct} maxFractionDigits={1} suffix="%" /></strong>
             </span>
             <span className="dm-muted-xs">
               已还 {fmtCompact(cp?.paidTotalCny ?? 0)} / 应还 {fmtCompact(cp?.billedTotalCny ?? 0)}
@@ -1431,23 +1424,23 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
                 <span>
                   最低底线：
                   <strong className="dm-warn-txt">
-                    尚差 {formatMoney(cp.minRemainCny)} 覆盖人民币最低
+                    尚差 <AnimatedMoney amount={cp.minRemainCny} /> 覆盖人民币最低
                     {foreignUnmet > 0
-                      ? `（另 ${foreignUnmet} 笔外币最低待还）`
+                      ? <>（另 <AnimatedCount value={foreignUnmet} suffix=" 笔外币最低待还" />）</>
                       : unknownMin > 0
-                        ? `（另 ${unknownMin} 张卡未标最低）`
+                        ? <>（另 <AnimatedCount value={unknownMin} suffix=" 张卡未标最低" />）</>
                         : ''}
                   </strong>
                 </span>
               ) : foreignUnmet > 0 ? (
                 <span className="dm-warn-txt">
-                  人民币账单最低已满足，另有 {foreignUnmet} 笔外币最低还款待处理
+                  人民币账单最低已满足，另有 <AnimatedCount value={foreignUnmet} suffix=" 笔外币最低还款待处理" />
                 </span>
               ) : unknownMin > 0 ? (
                 <span className="dm-muted-txt">
                   {knownMin > 0
-                    ? `已知 ${knownMin} 张卡最低还款已满足，另 ${unknownMin} 张卡未标注最低额`
-                    : `${unknownMin} 张待还卡暂未标注最低还款额`}
+                    ? <>已知 <AnimatedCount value={knownMin} suffix=" 张卡最低还款已满足" />，另 <AnimatedCount value={unknownMin} suffix=" 张卡未标注最低额" /></>
+                    : <AnimatedCount value={unknownMin} suffix=" 张待还卡暂未标注最低还款额" />}
                 </span>
               ) : (
                 <span className="dm-success-txt">✓ 当前全部账单最低还款均已满足</span>
@@ -1460,20 +1453,20 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
           <div className={`dm-tabular ${mod.showZeroCount ? 'dm-matrix-4' : 'dm-digest-grid dm-cols-3'}`}>
             <div className="dm-outline-tile">
               <div className="dm-muted-xs">已结清</div>
-              <strong className="dm-success-txt dm-lg-num">{cp?.settledCount ?? 0} 笔</strong>
+              <strong className="dm-success-txt dm-lg-num"><AnimatedCount value={cp?.settledCount ?? 0} suffix=" 笔" /></strong>
             </div>
             <div className="dm-outline-tile">
               <div className="dm-muted-xs">部分已还</div>
-              <strong className="dm-primary-txt dm-lg-num">{cp?.partialCount ?? 0} 笔</strong>
+              <strong className="dm-primary-txt dm-lg-num"><AnimatedCount value={cp?.partialCount ?? 0} suffix=" 笔" /></strong>
             </div>
             <div className="dm-outline-tile">
               <div className="dm-muted-xs">待还账单</div>
-              <strong className="dm-danger-txt dm-lg-num">{cp?.unpaidCount ?? 0} 笔</strong>
+              <strong className="dm-danger-txt dm-lg-num"><AnimatedCount value={cp?.unpaidCount ?? 0} suffix=" 笔" /></strong>
             </div>
             {mod.showZeroCount && (
               <div className="dm-outline-tile">
                 <div className="dm-muted-xs">无需还款零账单</div>
-                <strong className="dm-muted-txt dm-lg-num">{zeroCardCount} 张</strong>
+                <strong className="dm-muted-txt dm-lg-num"><AnimatedCount value={zeroCardCount} suffix=" 张" /></strong>
               </div>
             )}
           </div>
@@ -1497,7 +1490,7 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
                     />
                   </div>
                   <span className="dm-bar-val">
-                    {fmtCompact(b.amt)} <small>({b.count})</small>
+                    {fmtCompact(b.amt)} <small>(<AnimatedCount value={b.count} />)</small>
                   </span>
                 </div>
               );
@@ -1515,7 +1508,7 @@ function CashflowModuleCard({ mod, ctx }: { mod: DashboardCashflowModule; ctx: M
             ) : (
               <span />
             )}
-            {showZeroFooter && <span className="dm-nowrap-fixed">另 {zeroCardCount} 张卡零账单</span>}
+            {showZeroFooter && <span className="dm-nowrap-fixed">另 <AnimatedCount value={zeroCardCount} suffix=" 张卡零账单" /></span>}
           </div>
         )}
       </section>
@@ -1581,19 +1574,19 @@ function BreakdownModuleCard({ mod, ctx }: { mod: DashboardBreakdownModule; ctx:
           <div className="dm-empty">当前口径下暂无可拆解的支出记录</div>
         ) : mod.chartStyle === 'donut' ? (
           <div className={`dm-donut-layout${ctx.isMobile || ctx.compactCol ? ' is-stacked' : ''}`}>
-            <div className="dm-donut-visual"><DashboardDonutChart rows={withPct} palette={palette} label={SCOPE_LABELS[mod.scope]} totalText={fmtCompact(total)} /></div>
+            <div className="dm-donut-visual"><DashboardDonutChart rows={withPct} palette={palette} label={SCOPE_LABELS[mod.scope]} totalText={formatCompactMoney(total)} /></div>
             <div className={'dm-donut-list dm-tabular' + (mod.showPct ? ' has-percent' : '')}>
               {withPct.map((r, i) => (
                 <div key={r.name} className="dm-donut-row">
                   <div className="dm-donut-name">
                     <i className="dm-swatch" style={{ background: palette[i % palette.length] }} />
                     <div className="dm-donut-name-copy"><span>{r.name}</span>
-                      {mod.showCount && <small className="dm-muted-xs">({r.count}笔)</small>}
+                      {mod.showCount && <small className="dm-muted-xs">(<AnimatedCount value={r.count} suffix="笔" />)</small>}
                     </div>
                   </div>
                   <div className="dm-donut-vals">
                     <strong>{fmtCompact(r.amount)}</strong>
-                    {mod.showPct && <span className="dm-pct-col">{r.pct.toFixed(1)}%</span>}
+                    {mod.showPct && <span className="dm-pct-col"><AnimatedCount value={r.pct} minFractionDigits={1} maxFractionDigits={1} suffix="%" /></span>}
                   </div>
                 </div>
               ))}
@@ -1610,19 +1603,16 @@ function BreakdownModuleCard({ mod, ctx }: { mod: DashboardBreakdownModule; ctx:
                       <small className="dm-muted-xs">
                         {' '}
                         (
-                        {[
-                          mod.showCount ? `${r.count}笔` : null,
-                          mod.showAvgTx ? `均${fmtCompact(r.amount / Math.max(1, r.count))}` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+                        {mod.showCount && <AnimatedCount value={r.count} suffix="笔" />}
+                        {mod.showCount && mod.showAvgTx && ' · '}
+                        {mod.showAvgTx && <>均{fmtCompact(r.amount / Math.max(1, r.count))}</>}
                         )
                       </small>
                     )}
                   </span>
                   <strong className="dm-nowrap-fixed">
                     {fmtCompact(r.amount)}
-                    {mod.showPct && <small className="dm-muted-xs"> ({r.pct.toFixed(1)}%)</small>}
+                    {mod.showPct && <small className="dm-muted-xs"> (<AnimatedCount value={r.pct} minFractionDigits={1} maxFractionDigits={1} suffix="%" />)</small>}
                   </strong>
                 </div>
                 <div className="dm-track">
@@ -1640,7 +1630,7 @@ function BreakdownModuleCard({ mod, ctx }: { mod: DashboardBreakdownModule; ctx:
               <div key={r.name} className="dm-soft-tile">
                 <div className="dm-row-between">
                   <i className="dm-swatch" style={{ background: palette[i % palette.length] }} />
-                  {mod.showPct && <span className="dm-primary-txt dm-xs-bold">{r.pct.toFixed(1)}%</span>}
+                  {mod.showPct && <span className="dm-primary-txt dm-xs-bold"><AnimatedCount value={r.pct} minFractionDigits={1} maxFractionDigits={1} suffix="%" /></span>}
                 </div>
                 <div className="dm-xs-bold dm-truncate">{r.name}</div>
                 <div className="dm-tile-val dm-truncate">{fmtCompact(r.amount)}</div>
@@ -1690,7 +1680,7 @@ function TransactionsModuleCard({ mod, ctx }: { mod: DashboardTransactionsModule
         <div className="dm-card-head">
           <div className="dm-inline-tags">
             <h3 className="dm-card-title">未出账与近期消费</h3>
-            <span className="dm-tag dm-tabular">{txData?.unbilledTotalCount ?? 0} 笔未出账</span>
+            <span className="dm-tag dm-tabular"><AnimatedCount value={txData?.unbilledTotalCount ?? 0} suffix=" 笔未出账" /></span>
           </div>
           <div className="dm-inline-tags">
             <Segmented name={"dashboard-view-" + mod.id + "-消费范围"} aria-label="消费范围" size="small" value={mod.tabMode}
@@ -1706,12 +1696,12 @@ function TransactionsModuleCard({ mod, ctx }: { mod: DashboardTransactionsModule
         {mod.showSummaryBar && txData && (
           <div className="dm-sub-summary dm-row-between dm-wrap dm-tabular">
             <span>
-              未出账人民币净额：<strong className="dm-primary-txt">{formatMoney(txData.unbilledNetCny, 'CNY')}</strong>
-              {fxUnbilledCnt > 0 ? <small className="dm-muted-xs">（另含外币 {fxUnbilledCnt} 笔）</small> : null}
+              未出账人民币净额：<strong className="dm-primary-txt"><AnimatedMoney amount={txData.unbilledNetCny} currency="CNY" /></strong>
+              {fxUnbilledCnt > 0 ? <small className="dm-muted-xs">（另含外币 <AnimatedCount value={fxUnbilledCnt} suffix=" 笔" />）</small> : null}
             </span>
             <span className="dm-muted-xs">
-              支出 {txData.unbilledSpendCount} 笔
-              {txData.unbilledRefundCount > 0 ? ` · 入账 ${txData.unbilledRefundCount} 笔` : ''}
+              支出 <AnimatedCount value={txData.unbilledSpendCount} suffix=" 笔" />
+              {txData.unbilledRefundCount > 0 ? <> · 入账 <AnimatedCount value={txData.unbilledRefundCount} suffix=" 笔" /></> : ''}
             </span>
           </div>
         )}
@@ -1748,14 +1738,14 @@ function TransactionsModuleCard({ mod, ctx }: { mod: DashboardTransactionsModule
                   </div>
                   <div className="dm-tx-right dm-tabular">
                     <strong className={isRefund ? 'dm-success-txt' : ''}>
-                      {isRefund ? `+${formatMoney(Math.abs(tx.amount), tx.currency)}` : formatMoney(tx.amount, tx.currency)}
+                      <AnimatedMoney amount={isRefund ? Math.abs(tx.amount) : tx.amount} currency={tx.currency} prefix={isRefund ? '+' : ''} />
                     </strong>
                     {mod.showOriginalCur &&
                       tx.originalAmount != null &&
                       tx.originalCurrency &&
                       tx.originalCurrency.toUpperCase() !== tx.currency.toUpperCase() && (
                         <div className="dm-muted-xs">
-                          原币 {formatMoney(Math.abs(tx.originalAmount), tx.originalCurrency)}
+                          原币 <AnimatedMoney amount={Math.abs(tx.originalAmount)} currency={tx.originalCurrency} />
                         </div>
                       )}
                   </div>
@@ -1830,7 +1820,7 @@ function StatementsModuleCard({ mod, ctx }: { mod: DashboardStatementsModule; ct
         <div className="dm-card-head">
           <div className="dm-inline-tags">
             <h3 className="dm-card-title">下次出账与免息期</h3>
-            <span className="dm-tag dm-tabular">{ranged.length} 组</span>
+            <span className="dm-tag dm-tabular"><AnimatedCount value={ranged.length} suffix=" 组" /></span>
           </div>
           <div className="dm-inline-tags">
             <Segmented name={"dashboard-view-" + mod.id + "-排序方式"} aria-label="排序方式" size="small" value={mod.sortBy}
@@ -2043,7 +2033,7 @@ function SystemModuleCard({ mod, ctx }: { mod: DashboardSystemModule; ctx: Modul
           <div className="dm-inline-tags">
             <h3 className="dm-card-title">卡片档案与同步健康</h3>
             {errCount > 0 ? (
-              <span className="dm-tag dm-tag-danger">{errCount} 封异常</span>
+              <span className="dm-tag dm-tag-danger"><AnimatedCount value={errCount} suffix=" 封异常" /></span>
             ) : (
               <span className="dm-tag dm-tag-success">运行正常</span>
             )}
@@ -2059,11 +2049,11 @@ function SystemModuleCard({ mod, ctx }: { mod: DashboardSystemModule; ctx: Modul
               <div className="dm-soft-tile">
                 <div className="dm-row-between dm-wrap dm-xs-bold">
                   <span>卡片资产</span>
-                  <span className="dm-primary-txt">{sh?.cards.active ?? summary?.cards.active ?? 0} 张启用</span>
+                  <span className="dm-primary-txt"><AnimatedCount value={sh?.cards.active ?? summary?.cards.active ?? 0} suffix=" 张启用" /></span>
                 </div>
                 <div className="dm-muted-xs">
-                  归组 {sh?.cards.groups ?? 0} 套 · 附属卡 {sh?.cards.supplementary ?? 0} · 加密存卡号{' '}
-                  {sh?.cards.withSecret ?? summary?.cards.withSecret ?? 0}
+                  归组 <AnimatedCount value={sh?.cards.groups ?? 0} suffix=" 套" /> · 附属卡 <AnimatedCount value={sh?.cards.supplementary ?? 0} /> · 加密存卡号{' '}
+                  <AnimatedCount value={sh?.cards.withSecret ?? summary?.cards.withSecret ?? 0} />
                 </div>
               </div>
             )}
@@ -2071,13 +2061,13 @@ function SystemModuleCard({ mod, ctx }: { mod: DashboardSystemModule; ctx: Modul
             {mod.showMailHealth && (
               <div className="dm-soft-tile">
                 <div className="dm-row-between dm-wrap dm-xs-bold">
-                  <span>邮箱同步 ({sh?.mail.enabledAccounts ?? summary?.email.enabled ?? 0}户)</span>
+                  <span>邮箱同步 (<AnimatedCount value={sh?.mail.enabledAccounts ?? summary?.email.enabled ?? 0} suffix="户" />)</span>
                   <span className={errCount > 0 ? 'dm-danger-txt' : 'dm-success-txt'}>
-                    {errCount > 0 ? `${errCount} 封错误` : lastSyncText}
+                    {errCount > 0 ? <AnimatedCount value={errCount} suffix=" 封错误" /> : lastSyncText}
                   </span>
                 </div>
                 <div className="dm-muted-xs dm-truncate">
-                  本月解析账单 {sh?.mail.monthBills ?? 0} 封 · 日度流水 {sh?.mail.monthDailyTx ?? 0} 笔
+                  本月解析账单 <AnimatedCount value={sh?.mail.monthBills ?? 0} suffix=" 封" /> · 日度流水 <AnimatedCount value={sh?.mail.monthDailyTx ?? 0} suffix=" 笔" />
                 </div>
               </div>
             )}
@@ -2092,11 +2082,11 @@ function SystemModuleCard({ mod, ctx }: { mod: DashboardSystemModule; ctx: Modul
               >
                 <div className="dm-row-between dm-wrap dm-xs-bold">
                   <span>提醒规则与通知推送</span>
-                  <span className="dm-muted-xs">今日已推 {sh?.reminders.pushedToday ?? 0} 条</span>
+                  <span className="dm-muted-xs">今日已推 <AnimatedCount value={sh?.reminders.pushedToday ?? 0} suffix=" 条" /></span>
                 </div>
                 <div className="dm-muted-xs">
-                  固定账单 {sh?.reminders.fixedCount ?? 0} · 动态账单 {sh?.reminders.dynamicCount ?? 0} · 常规提醒{' '}
-                  {sh?.reminders.generalCount ?? 0}
+                  固定账单 <AnimatedCount value={sh?.reminders.fixedCount ?? 0} /> · 动态账单 <AnimatedCount value={sh?.reminders.dynamicCount ?? 0} /> · 常规提醒{' '}
+                  <AnimatedCount value={sh?.reminders.generalCount ?? 0} />
                 </div>
               </div>
             )}

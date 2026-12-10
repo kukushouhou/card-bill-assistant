@@ -6,6 +6,7 @@ import { startPayment, usePaymentOperation, type PaymentRefresh, type PaymentReq
 import { notifyDataChanged } from '../lib/dataChanged';
 import { currencyPrefix, formatMoney } from '../lib/money';
 import { useResetOnModeChange, useResponsive } from '../responsive';
+import AnimatedMoney from './AnimatedNumber';
 import MobileMarkPaidFlow from './MobileMarkPaidFlow';
 import InfoFields from './InfoFields';
 
@@ -190,7 +191,7 @@ export default function MarkPaidModal({
             />
             </Form.Item>
           ) : (
-            <InfoFields items={[{ label: '本期金额', value: formatMoney(target.amount ?? 0, currency) }]} />
+            <InfoFields items={[{ label: '本期金额', value: <AnimatedMoney amount={target.amount ?? 0} currency={currency} /> }]} />
           )}
         </>
       ) : hasBill ? (
@@ -200,15 +201,15 @@ export default function MarkPaidModal({
               label: '剩余待还',
               value: target.amount == null
                 ? '金额待填写'
-                : formatMoney(Math.max(0, target.amount - (target.paidAmount ?? 0)), currency),
+                : <AnimatedMoney amount={Math.max(0, target.amount - (target.paidAmount ?? 0))} currency={currency} />,
               tone: 'danger' as const,
             }] : []),
-            { label: '本期应还', value: target.amount != null ? formatMoney(target.amount, currency) : '金额待填写' },
+            { label: '本期应还', value: target.amount != null ? <AnimatedMoney amount={target.amount} currency={currency} /> : '金额待填写' },
             ...(target.annualFeeAmount != null && target.annualFeeAmount > 0
-              ? [{ label: '含年费', value: formatMoney(target.annualFeeAmount, currency) }]
+              ? [{ label: '含年费', value: <AnimatedMoney amount={target.annualFeeAmount} currency={currency} /> }]
               : []),
-            ...(target.paidStatus === 'partial' ? [{ label: '已还金额', value: formatMoney(target.paidAmount ?? 0, currency) }] : []),
-            ...(target.minAmount != null ? [{ label: '最低还款', value: formatMoney(target.minAmount, currency) }] : []),
+            ...(target.paidStatus === 'partial' ? [{ label: '已还金额', value: <AnimatedMoney amount={target.paidAmount ?? 0} currency={currency} /> }] : []),
+            ...(target.minAmount != null ? [{ label: '最低还款', value: <AnimatedMoney amount={target.minAmount} currency={currency} /> }] : []),
           ]} />
           <p className="payment-choice-heading">选择还款情况</p>
           <Radio.Group

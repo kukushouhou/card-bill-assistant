@@ -6,7 +6,6 @@ import type { AgendaItem, AgendaResult, AgendaSummary, BillRow, CardRow } from '
 import { api } from '../api/client';
 import { useResponsive } from '../responsive';
 import { displayDate, displayPeriod } from '../lib/displayDate';
-import { formatMoney } from '../lib/money';
 import { billDueNotice, type BillDueNotice } from '../lib/billDue';
 import { hasMetMinimumPayment } from '../lib/billPayment';
 import { overdueText } from '../lib/overdue';
@@ -15,6 +14,7 @@ import { useResource } from '../lib/useResource';
 import { useViewState } from '../lib/viewState';
 import { useDataChanged } from '../lib/dataChanged';
 import { paymentKey, usePaymentOperations, type PaymentRefresh } from '../lib/paymentOperations';
+import AnimatedMoney, { AnimatedCount } from './AnimatedNumber';
 import PaymentAction from './PaymentAction';
 import MarkPaidModal, { type MarkPaidTarget } from './MarkPaidModal';
 import MarkAbnormalModal, { type MarkAbnormalTarget } from './MarkAbnormalModal';
@@ -44,9 +44,9 @@ function BillAmount({ item }: { item: AgendaItem }) {
   if (bill) {
     const amount = item.completed ? bill.amount : bill.remainingAmount;
     if (bill.missing || amount == null) return <strong className="agenda-amount-state">{bill.missing ? '未取得账单' : '金额待填写'}</strong>;
-    return <strong className="agenda-amount">{formatMoney(amount, bill.currency)}</strong>;
+    return <strong className="agenda-amount"><AnimatedMoney amount={amount} currency={bill.currency} /></strong>;
   }
-  if (item.previewAmount != null) return <span>{formatMoney(item.previewAmount, item.previewCurrency ?? 'CNY')}</span>;
+  if (item.previewAmount != null) return <span><AnimatedMoney amount={item.previewAmount} currency={item.previewCurrency ?? 'CNY'} /></span>;
   return null;
 }
 
@@ -71,7 +71,7 @@ function DueNotice({ notice }: { notice: BillDueNotice | null }) {
 
 function Dates({ item }: { item: AgendaItem }) {
   return <div className="agenda-dates">
-    {item.bill ? <>{item.bill.statementDate && <span>出账 {displayDate(item.bill.statementDate)}</span>}<span>还款 {displayDate(item.bill.dueDate)}</span>{item.bill.minAmount != null && <span>最低还款 {formatMoney(item.bill.minAmount, item.bill.currency)}</span>}</> : <span>{displayDate(item.date)}</span>}
+    {item.bill ? <>{item.bill.statementDate && <span>出账 {displayDate(item.bill.statementDate)}</span>}<span>还款 {displayDate(item.bill.dueDate)}</span>{item.bill.minAmount != null && <span>最低还款 <AnimatedMoney amount={item.bill.minAmount} currency={item.bill.currency} /></span>}</> : <span>{displayDate(item.date)}</span>}
   </div>;
 }
 
@@ -149,8 +149,8 @@ export function AgendaRows({ items, onChanged }: { items: AgendaItem[]; onChange
         return canOpen(item) ? <button type="button" className="agenda-cell-link" aria-label={detailLabel(item)} onClick={() => openDetails(item)}>{identity}</button> : identity;
       } },
       { title: '账期', key: 'period', width: 100, onCell: navigationCell, render: (_, item) => <span className="agenda-period">{canOpen(item) ? <button type="button" className="agenda-cell-link agenda-period-link" onClick={() => openDetails(item)}>{displayPeriod(item.period)}</button> : <span>{displayPeriod(item.period)}</span>}</span> },
-      { title: '日期', key: 'date', width: 150, render: (_, item) => <><DesktopDates item={item} />{compactDesktop && item.bill?.minAmount != null && <span className="agenda-compact-minimum">最低还款 {formatMoney(item.bill.minAmount, item.bill.currency)}</span>}</> },
-      { title: compactDesktop ? '金额 / 状态' : '金额', key: 'amount', width: 135, align: 'right', render: (_, item) => <div className="agenda-money-cell"><BillAmount item={item} />{item.bill && <BillAnnualFeeTag amount={item.bill.annualFeeAmount} currency={item.bill.currency} />}{compactDesktop && <div className="agenda-status-cell"><DueNotice notice={dueNotices.get(item.key) ?? null} />{(!dueNotices.get(item.key) || item.bill?.paidStatus === 'partial') && <Status item={item} />}</div>}{!compactDesktop && item.bill?.minAmount != null && <span className="agenda-minimum">最低还款 {formatMoney(item.bill.minAmount, item.bill.currency)}</span>}</div> },
+      { title: '日期', key: 'date', width: 150, render: (_, item) => <><DesktopDates item={item} />{compactDesktop && item.bill?.minAmount != null && <span className="agenda-compact-minimum">最低还款 <AnimatedMoney amount={item.bill.minAmount} currency={item.bill.currency} /></span>}</> },
+      { title: compactDesktop ? '金额 / 状态' : '金额', key: 'amount', width: 135, align: 'right', render: (_, item) => <div className="agenda-money-cell"><BillAmount item={item} />{item.bill && <BillAnnualFeeTag amount={item.bill.annualFeeAmount} currency={item.bill.currency} />}{compactDesktop && <div className="agenda-status-cell"><DueNotice notice={dueNotices.get(item.key) ?? null} />{(!dueNotices.get(item.key) || item.bill?.paidStatus === 'partial') && <Status item={item} />}</div>}{!compactDesktop && item.bill?.minAmount != null && <span className="agenda-minimum">最低还款 <AnimatedMoney amount={item.bill.minAmount} currency={item.bill.currency} /></span>}</div> },
       ...(!compactDesktop ? [{ title: '状态', key: 'status', width: 125, render: (_: unknown, item: AgendaItem) => <div className="agenda-status-cell"><DueNotice notice={dueNotices.get(item.key) ?? null} /><Status item={item} /></div> }] : []),
       { title: '操作', key: 'actions', width: 180, fixed: 'right', render: (_, item) => actions(item) },
     ]} />}
@@ -202,7 +202,7 @@ function PagedAgenda({ query, revision, onChanged, onPage, controls }: { query: 
         items={data.groups.map(group => ({
           key: group.period,
           className: 'agenda-history-group',
-          label: <span className="agenda-history-label"><strong>{displayPeriod(group.period)}</strong><span>{group.count} 笔</span><span className="agenda-history-amounts">{group.totalsByCurrency.map(total => <strong key={total.currency}>{formatMoney(total.amount, total.currency)}</strong>)}</span></span>,
+          label: <span className="agenda-history-label"><strong>{displayPeriod(group.period)}</strong><span><AnimatedCount value={group.count} suffix=" 笔" /></span><span className="agenda-history-amounts">{group.totalsByCurrency.map(total => <strong key={total.currency}><AnimatedMoney amount={total.amount} currency={total.currency} /></strong>)}</span></span>,
           children: <AgendaPage query={query.replace(/&?page=\d+/, '') + '&period=' + group.period} revision={revision} onChanged={changed} />,
         }))}
       /> : <AgendaRows items={data.items} onChanged={changed} />}

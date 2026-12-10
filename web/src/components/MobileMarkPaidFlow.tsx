@@ -15,6 +15,7 @@ import { usePaymentOperation, type PaymentRequest } from '../lib/paymentOperatio
 import { currencyPrefix, formatMoney } from '../lib/money';
 import type { PagedTransactions } from '../api/types';
 import type { MarkPaidTarget } from './MarkPaidModal';
+import AnimatedMoney, { AnimatedCount } from './AnimatedNumber';
 import { MobileFlow } from './MobilePrimitives';
 import './mobile-action-flows.css';
 
@@ -118,7 +119,7 @@ function MobileCustomBillFlow({
           </>
         ) : (
           <div className="mobile-payment-summary">
-            <div><span>本期金额</span><strong>{money(target.amount, currency)}</strong></div>
+            <div><span>本期金额</span><strong>{target.amount == null ? '金额未知' : <AnimatedMoney amount={target.amount} currency={currency} />}</strong></div>
           </div>
         )}
       </section>
@@ -296,12 +297,12 @@ function MobileCardMarkPaidFlow({
       {hasBill && (
         <section className="mobile-payment-summary" aria-label="本期还款概览">
           <div className={target.annualFeeAmount != null && target.annualFeeAmount > 0 ? 'mobile-payment-summary-wide' : undefined}>
-            <span>本期还需</span><strong>{money(existingRemaining, currency)}</strong>
+            <span>本期还需</span><strong>{existingRemaining == null ? '金额未知' : <AnimatedMoney amount={existingRemaining} currency={currency} />}</strong>
           </div>
           {target.annualFeeAmount != null && target.annualFeeAmount > 0 && (
-            <div><span>含年费</span><strong>{money(target.annualFeeAmount, currency)}</strong></div>
+            <div><span>含年费</span><strong><AnimatedMoney amount={target.annualFeeAmount} currency={currency} /></strong></div>
           )}
-          <div><span>最低还款</span><strong>{target.minAmount == null ? '—' : money(target.minAmount, currency)}</strong></div>
+          <div><span>最低还款</span><strong>{target.minAmount == null ? '—' : <AnimatedMoney amount={target.minAmount} currency={currency} />}</strong></div>
         </section>
       )}
 
@@ -388,7 +389,7 @@ function MobileCardMarkPaidFlow({
             <div className="mobile-action-section-heading">
               <div>
                 <strong>账单明细</strong>
-                <span>共 {billTx.total} 笔</span>
+                <span>共 <AnimatedCount value={billTx.total} suffix=" 笔" /></span>
               </div>
             </div>
             <MobileList mode="card" className="mobile-payment-tx-list">
@@ -398,7 +399,7 @@ function MobileCardMarkPaidFlow({
                   description={tx.transactionDate ? displayDate(tx.transactionDate) : tx.date?.trim() || '—'}
                   extra={(
                     <span className={tx.amount < 0 ? 'mobile-payment-tx-amount is-refund' : 'mobile-payment-tx-amount'}>
-                      {tx.amount < 0 ? `+${formatMoney(Math.abs(tx.amount), tx.currency)}` : formatMoney(tx.amount, tx.currency)}
+                      <AnimatedMoney amount={tx.amount < 0 ? Math.abs(tx.amount) : tx.amount} currency={tx.currency} prefix={tx.amount < 0 ? '+' : ''} />
                     </span>
                   )}
                 >
@@ -469,7 +470,7 @@ function MobileCardMarkPaidFlow({
           )}
 
           <section className="mobile-payment-preview" aria-live="polite">
-            <div><span>保存后待还</span><strong>{entryRemaining == null ? '金额未知' : money(entryRemaining, currency)}</strong></div>
+            <div><span>保存后待还</span><strong>{entryRemaining == null ? '金额未知' : <AnimatedMoney amount={entryRemaining} currency={currency} />}</strong></div>
             <Tag color={entryStatus.color}>{entryStatus.label}</Tag>
           </section>
         </section>

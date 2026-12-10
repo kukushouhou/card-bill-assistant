@@ -1,0 +1,11 @@
+.animated-number-flow {
+  --number-flow-mask-height: 0.16em;
+  --number-flow-mask-width: 0.24em;
+  max-width: 100%;
+  font-variant-numeric: lining-nums tabular-nums;
+  vertical-align: baseline;
+}
+
+.animated-number-static {
+  font-variant-numeric: lining-nums tabular-nums;
+}

@@ -27,6 +27,7 @@ import { Virtuoso } from 'react-virtuoso';
 import { api, ApiError } from '../api/client';
 import type { EmailAccount, HistorySyncState, MailLogRow, PagedMailLogs, ResyncEmailResponse, ResyncEmailScope, SyncSummary } from '../api/types';
 import BusinessFlow from '../components/BusinessFlow';
+import { AnimatedCount } from '../components/AnimatedNumber';
 import { Page } from '../components/Layout';
 import InfoFields from '../components/InfoFields';
 import SettingSwitch from '../components/SettingSwitch';
@@ -420,11 +421,11 @@ export default function Email() {
     requestAnimationFrame(() => { if (isMobile) document.getElementById('root')?.scrollTo(0, accountsScroll.current); else window.scrollTo(0, accountsScroll.current); });
   };
   const syncFeedback = activeTab === 'accounts' && syncResult ? <Alert className="email-sync-feedback" type="success" showIcon title={'同步完成 · ' + (accounts.find(account => account.id === syncResult.accountId)?.email ?? '邮箱')} description={<InfoFields label="同步结果" items={[
-    { label: '新增', value: syncResult.summary.synced },
-    { label: '匹配账单', value: syncResult.summary.matched },
-    { label: '未匹配', value: syncResult.summary.unmatched },
-    ...(syncResult.summary.image > 0 ? [{ label: '图片账单', value: syncResult.summary.image }] : []),
-    ...(syncResult.summary.errors > 0 ? [{ label: '解析失败', tone: 'danger' as const, value: syncResult.summary.errors }] : []),
+    { label: '新增', value: <AnimatedCount value={syncResult.summary.synced} /> },
+    { label: '匹配账单', value: <AnimatedCount value={syncResult.summary.matched} /> },
+    { label: '未匹配', value: <AnimatedCount value={syncResult.summary.unmatched} /> },
+    ...(syncResult.summary.image > 0 ? [{ label: '图片账单', value: <AnimatedCount value={syncResult.summary.image} /> }] : []),
+    ...(syncResult.summary.errors > 0 ? [{ label: '解析失败', tone: 'danger' as const, value: <AnimatedCount value={syncResult.summary.errors} /> }] : []),
   ]} />} action={<Button onClick={() => showLogs(syncResult.accountId)}>查看日志</Button>} style={{ marginBottom: 16 }} /> : activeTab === 'logs' && logFilter.accountId ? <Button onClick={returnAccounts} style={{ marginBottom: 16 }}>返回邮箱账户</Button> : null;
 
   const progressTask = historyGate.focusedTask?.state.running
@@ -490,8 +491,8 @@ export default function Email() {
   ) : historyState ? (
     <div className="email-history-progress">
       <div className="email-progress-heading">
-        <div><span>处理进度</span><strong>{(historyState.total > 0 ? historyState.processed / historyState.total * 100 : 0).toFixed(1)}%</strong></div>
-        <span className="email-progress-count">已处理 <strong>{historyState.processed}</strong> / {historyState.total} 封</span>
+        <div><span>处理进度</span><strong><AnimatedCount value={historyState.total > 0 ? (historyState.processed / historyState.total) * 100 : 0} minFractionDigits={1} maxFractionDigits={1} suffix="%" /></strong></div>
+        <span className="email-progress-count">已处理 <strong><AnimatedCount value={historyState.processed} /></strong> / <AnimatedCount value={historyState.total} suffix=" 封" /></span>
       </div>
       <Progress
         percent={historyState.total > 0 ? (historyState.processed / historyState.total) * 100 : 0}
@@ -507,10 +508,10 @@ export default function Email() {
         showInfo={false}
       />
       <InfoFields label="拉取结果" items={[
-        { label: '匹配账单', value: <span className="info-field-unit"><strong>{historyState.matched}</strong><span>封</span></span> },
-        { label: '未匹配', value: <span className="info-field-unit"><strong>{historyState.unmatched}</strong><span>封</span></span> },
-        ...(historyState.image > 0 ? [{ label: '图片账单', value: <span className="info-field-unit"><strong>{historyState.image}</strong><span>封</span></span> }] : []),
-        ...(historyState.errors > 0 ? [{ label: '解析失败', tone: 'danger' as const, value: <span className="info-field-unit"><strong>{historyState.errors}</strong><span>封</span></span> }] : []),
+        { label: '匹配账单', value: <span className="info-field-unit"><strong><AnimatedCount value={historyState.matched} /></strong><span>封</span></span> },
+        { label: '未匹配', value: <span className="info-field-unit"><strong><AnimatedCount value={historyState.unmatched} /></strong><span>封</span></span> },
+        ...(historyState.image > 0 ? [{ label: '图片账单', value: <span className="info-field-unit"><strong><AnimatedCount value={historyState.image} /></strong><span>封</span></span> }] : []),
+        ...(historyState.errors > 0 ? [{ label: '解析失败', tone: 'danger' as const, value: <span className="info-field-unit"><strong><AnimatedCount value={historyState.errors} /></strong><span>封</span></span> }] : []),
       ]} />
       {historyGate.runningTasks.length > 1 && (
         <Alert

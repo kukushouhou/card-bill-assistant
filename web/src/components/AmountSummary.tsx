@@ -1,6 +1,7 @@
 import { currencyPrefix, formatMoney } from '../lib/money';
 import { BellOutlined, ExclamationCircleFilled, FileTextOutlined, WalletOutlined } from '../skins/icons';
 import { useResponsive } from '../responsive';
+import AnimatedMoney, { AnimatedCount, NumberFlowGroup } from './AnimatedNumber';
 import './agenda.css';
 
 const currencyNames: Record<string, string> = {
@@ -19,7 +20,9 @@ function Balance({ currency, amount }: Amount) {
   return <strong className={'agenda-summary-value agenda-amount' + (number.length > 11 ? ' agenda-summary-value-long' : '')}>
     <span className="agenda-summary-readable">{formatted}</span>
     {symbol && <span className="agenda-summary-unit" aria-hidden="true">{symbol}</span>}
-    <span className="agenda-summary-number" aria-hidden="true">{number}</span>
+    <span className="agenda-summary-number" aria-hidden="true">
+      <AnimatedMoney amount={amount} currency={code} hideCurrencySymbol ariaHidden />
+    </span>
   </strong>;
 }
 
@@ -44,9 +47,9 @@ export default function AmountSummary({
   const others = amounts.filter(entry => entry !== primary);
   const counts = <ul className="agenda-summary-metrics">{metrics.map((metric, index) => <li key={metric.label}>
     {!compact && <span className="agenda-summary-metric-icon" aria-hidden="true">{index === 0 ? <FileTextOutlined /> : <BellOutlined />}</span>}
-    <span className="agenda-summary-metric-copy"><span className="agenda-summary-metric-number">{metric.prefix}<strong>{metric.count}</strong></span> <span>{metric.label}</span></span>
+    <span className="agenda-summary-metric-copy"><span className="agenda-summary-metric-number">{metric.prefix}<strong><AnimatedCount value={metric.count} /></strong></span> <span>{metric.label}</span></span>
   </li>)}</ul>;
-  return <section className={'agenda-totals' + (notices.length ? ' agenda-totals-with-notices' : '')} data-skin-slot="summary" aria-label={title}>
+  return <NumberFlowGroup><section className={'agenda-totals' + (notices.length ? ' agenda-totals-with-notices' : '')} data-skin-slot="summary" aria-label={title}>
     <div className="agenda-summary-overview">
       <header className="agenda-summary-header">
         <div className="agenda-summary-title"><span className="agenda-summary-icon" aria-hidden="true"><WalletOutlined /></span><span>{title}</span></div>
@@ -68,8 +71,8 @@ export default function AmountSummary({
       <span className="agenda-summary-notice-heading"><ExclamationCircleFilled aria-hidden="true" /><span>待补充</span></span>
       <ul className="agenda-summary-notes">{notices.map(notice => <li key={notice.label}>
         <span className="agenda-summary-notice-label">{notice.label}</span>
-        <span className="agenda-summary-notice-count"><strong>{notice.count}</strong> <span>笔</span></span>
+        <span className="agenda-summary-notice-count"><strong><AnimatedCount value={notice.count} /></strong> <span>笔</span></span>
       </li>)}</ul>
     </div>}
-  </section>;
+  </section></NumberFlowGroup>;
 }

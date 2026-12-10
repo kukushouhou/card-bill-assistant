@@ -29,7 +29,7 @@ import type {
   CustomReminderInput,
   CustomReminderScheduleType,
 } from '../api/types';
-import { formatMoney } from '../lib/money';
+import AnimatedMoney from '../components/AnimatedNumber';
 import { InlineConfirm, MobileFlow } from '../components/MobilePrimitives';
 import { useResetOnModeChange, useResponsive } from '../responsive';
 
@@ -430,7 +430,7 @@ export function CustomReminderManager({
                   <div className="custom-reminder-manager-meta">{scheduleLabel(item)}</div>
                   {item.businessType === 'fixed_bill' && item.fixedAmount != null && (
                     <Typography.Text type="danger" className="amount-strong">
-                      {formatMoney(item.fixedAmount, 'CNY')}
+                      <AnimatedMoney amount={item.fixedAmount} currency="CNY" />
                     </Typography.Text>
                   )}
                   {item.note && <div className="custom-reminder-manager-note">{item.note}</div>}
@@ -495,7 +495,7 @@ export function CustomReminderManager({
             key: 'amount',
             width: 120,
             render: (_, reminder) => reminder.businessType === 'fixed_bill'
-              ? formatMoney(reminder.fixedAmount ?? 0, 'CNY')
+              ? <AnimatedMoney amount={reminder.fixedAmount ?? 0} currency="CNY" />
               : reminder.businessType === 'dynamic_bill' ? '每期填写' : '-',
           },
           {

@@ -9,7 +9,7 @@ import { useDataChanged } from '../lib/dataChanged';
 import { displayDate, displayPeriod } from '../lib/displayDate';
 import type { CardRow, PagedTransactions, TransactionRow } from '../api/types';
 import { Page } from '../components/Layout';
-import { formatMoney } from '../lib/money';
+import AnimatedMoney, { AnimatedCount } from '../components/AnimatedNumber';
 import { useResponsive } from '../responsive';
 import TransactionBillSummary from '../components/TransactionBillSummary';
 import MarkPaidModal, { type MarkPaidTarget } from '../components/MarkPaidModal';
@@ -48,17 +48,15 @@ function hasUsefulOriginalAmount(row: TransactionRow): boolean {
 }
 
 function transactionAmount(row: TransactionRow) {
-  const amount = row.amount < 0
-    ? `+${formatMoney(Math.abs(row.amount), row.currency)}`
-    : formatMoney(row.amount, row.currency);
+  const isRefund = row.amount < 0;
   return (
     <div className="transaction-amount">
-      <Typography.Text type={row.amount > 0 ? 'danger' : row.amount < 0 ? 'success' : undefined} strong>
-        {amount}
+      <Typography.Text type={row.amount > 0 ? 'danger' : isRefund ? 'success' : undefined} strong>
+        <AnimatedMoney amount={isRefund ? Math.abs(row.amount) : row.amount} currency={row.currency} prefix={isRefund ? '+' : ''} />
       </Typography.Text>
       {hasUsefulOriginalAmount(row) && (
         <Typography.Text type="secondary" className="transaction-original-amount">
-          原币 {formatMoney(Math.abs(row.originalAmount!), row.originalCurrency!)}
+          原币 <AnimatedMoney amount={Math.abs(row.originalAmount!)} currency={row.originalCurrency!} />
         </Typography.Text>
       )}
     </div>
@@ -196,7 +194,7 @@ export function TransactionsContent({ params, onParamsChange, sourceCardId, onPa
           onSearch={(value) => { setQuery(value.trim()); resetPage(); }}
         />
         <Button icon={<FilterOutlined />} onClick={openFilters}>
-          {activeFilterCount > 0 ? `筛选 ${activeFilterCount}` : '筛选'}
+          {activeFilterCount > 0 ? <>筛选 <AnimatedCount value={activeFilterCount} /></> : '筛选'}
         </Button>
       </div>
       {activeFilterCount > 0 && (

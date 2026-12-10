@@ -49,7 +49,7 @@ import { paymentTarget, useBillNavigation } from '../lib/billNavigation';
 import { displayPeriod } from '../lib/displayDate';
 import { useResponsive } from '../responsive';
 import { MobilePullToRefresh, useCoalescedRefresh, useMobileFlowNavigation } from '../components/MobilePrimitives';
-import { formatMoney } from '../lib/money';
+import AnimatedMoney from '../components/AnimatedNumber';
 import { useHistoryGate } from '../historyGate';
 import { SkinAssetsContext } from '../skins/SkinAssets';
 import './dashboard.css';
@@ -248,7 +248,7 @@ function AnnualFeeNoticeBanner({
           <div className="dm-notice-title-row">
             <strong>已产生年费 · {notice.bankName}</strong>
             <span>{notice.cardTail ? `尾号 ${notice.cardTail}` : '卡尾未提供'}</span>
-            <strong className="annual-fee-notice-amount dm-tabular">{formatMoney(notice.amount, notice.currency)}</strong>
+            <strong className="annual-fee-notice-amount dm-tabular"><AnimatedMoney amount={notice.amount} currency={notice.currency} /></strong>
           </div>
           <div className="dm-muted-xs">{displayPeriod(notice.period)}账单已入账年费</div>
         </div>

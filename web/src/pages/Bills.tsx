@@ -7,6 +7,7 @@ import { api } from '../api/client';
 import type { AgendaView, CardRow } from '../api/types';
 import { Page } from '../components/Layout';
 import { AgendaPage } from '../components/AgendaList';
+import { AnimatedCount } from '../components/AnimatedNumber';
 import ReminderSettings from '../components/ReminderSettings';
 import BillStatistics from '../components/BillStatistics';
 import { useResource } from '../lib/useResource';
@@ -78,7 +79,7 @@ export default function Bills() {
       {!isMobile && <div className="agenda-table-search">{searchField}</div>}
     </div>
     {!isMobile && fields}
-    {view === 'today' && <div className="agenda-toolbar"><Button icon={<ThunderboltOutlined />} loading={running} onClick={() => void run()}>立即推送今日提醒</Button>{runResult && <span role="status">已推送 {runResult.pushed} 条 · 已推送过 {runResult.skipped} 条{runResult.failed ? ' · 失败 ' + runResult.failed + ' 条' : ''}</span>}{runError && <Alert type="error" title={runError} />}</div>}
+    {view === 'today' && <div className="agenda-toolbar"><Button icon={<ThunderboltOutlined />} loading={running} onClick={() => void run()}>立即推送今日提醒</Button>{runResult && <span role="status">已推送 <AnimatedCount value={runResult.pushed} suffix=" 条" /> · 已推送过 <AnimatedCount value={runResult.skipped} suffix=" 条" />{runResult.failed ? <> · 失败 <AnimatedCount value={runResult.failed} suffix=" 条" /></> : ''}</span>}{runError && <Alert type="error" title={runError} />}</div>}
   </>;
   return <Page title="账单中心" className="bill-center" extra={settingsActions}>
     {isMobile && controls}

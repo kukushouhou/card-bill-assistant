@@ -20,7 +20,7 @@ import {
   Typography,
 } from 'antd';
 import { BankOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '../skins/icons';
-import { formatMoney } from '../lib/money';
+import AnimatedMoney from '../components/AnimatedNumber';
 import { Virtuoso } from 'react-virtuoso';
 import { api, ApiError } from '../api/client';
 import type { DryRunResult, EmailAccount, MailBody, ParserInfo } from '../api/types';
@@ -35,7 +35,7 @@ function ParsedBillSummary({ bill }: { bill: NonNullable<DryRunResult['bills']>[
   return <article className="parser-bill-summary">
     <header><strong>{bill.bankName} · {bill.cardLast4}</strong><span>{displayPeriod(bill.period)}</span></header>
     <InfoFields plain items={[
-      { label: '账单金额', value: <span className="agenda-amount">{formatMoney(bill.amount, bill.currency)}</span> },
+      { label: '账单金额', value: <span className="agenda-amount"><AnimatedMoney amount={bill.amount} currency={bill.currency} /></span> },
       { label: '还款日', value: displayDate(bill.dueDate) },
       ...(bill.holderName ? [{ label: '持卡人', value: bill.holderName }] : []),
     ]} />
