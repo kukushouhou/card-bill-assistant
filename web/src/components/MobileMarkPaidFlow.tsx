@@ -140,21 +140,23 @@ function MobileCardMarkPaidFlow({
   const { message } = App.useApp();
   const hasBill = target.billId != null;
   const currency = target.currency ?? 'CNY';
+  const existingPaid = currentPaid(target);
+  const initialPaidAmount = hasBill && existingPaid > 0 ? existingPaid : null;
   const [step, setStep] = useState<MobilePaymentStep>('choose');
   const [action, setAction] = useState<MobilePaymentAction | null>(null);
   const [totalAmount, setTotalAmount] = useState<number | null>(hasBill ? target.amount ?? null : null);
-  const [paidAmount, setPaidAmount] = useState<number | null>(hasBill ? currentPaid(target) : null);
+  const [paidAmount, setPaidAmount] = useState<number | null>(initialPaidAmount);
   const [billTx, setBillTx] = useState<PagedTransactions | null>(null);
   const saving = usePaymentOperation(target)?.status === 'pending';
   const { requestExit, confirmation } = useUnsavedExit(totalAmount !== (hasBill ? target.amount ?? null : null)
-    || paidAmount !== (hasBill ? currentPaid(target) : null), onClose, saving);
+    || paidAmount !== initialPaidAmount, onClose, saving);
 
   useEffect(() => {
     setStep('choose');
     setAction(null);
     setTotalAmount(target.billId != null ? target.amount ?? null : null);
-    setPaidAmount(target.billId != null ? currentPaid(target) : null);
-  }, [target]);
+    setPaidAmount(initialPaidAmount);
+  }, [target, initialPaidAmount]);
 
   // 登记还款时就近展示本账单消费明细；加载失败静默，不影响还款操作
   useEffect(() => {
@@ -169,7 +171,6 @@ function MobileCardMarkPaidFlow({
     return () => { alive = false; };
   }, [target.billId]);
 
-  const existingPaid = currentPaid(target);
   const existingRemaining = target.amount == null
     ? null
     : Math.max(0, target.amount - existingPaid);
@@ -449,6 +450,7 @@ function MobileCardMarkPaidFlow({
               <InputNumber
                 id="mobile-paid-amount"
                 aria-label="累计已还金额"
+                placeholder="0.00"
                 size="large"
                 min={0}
                 max={99_999_999}

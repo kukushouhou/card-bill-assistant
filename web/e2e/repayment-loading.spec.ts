@@ -26,6 +26,34 @@ async function confirm(page: Page, width: number, partial = false) {
   await expect(form(page, width)).toBeHidden();
 }
 
+test('手机部分还款首次留空，未编辑可直接退出，保存后回显累计金额', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/bills');
+  const bill = row(page, 'bills', 102);
+  const open = bill.getByRole('button', { name: '还款', exact: true });
+  const flow = form(page, 390);
+  const amount = flow.getByRole('spinbutton', { name: '累计已还金额' });
+
+  await open.click();
+  await flow.getByText('记录部分还款').click();
+  await expect(amount).toHaveValue('');
+  await expect(amount).toHaveAttribute('placeholder', '0.00');
+  await flow.getByRole('button', { name: '上一步' }).click();
+  await page.locator('.mobile-nav-back-button').click();
+  await expect(flow).toBeHidden();
+
+  await open.click();
+  await flow.getByText('记录部分还款').click();
+  await amount.pressSequentially('0.01');
+  await expect(amount).toHaveValue('0.01');
+  await confirm(page, 390, true);
+  await expect(bill).toContainText('34.59');
+
+  await open.click();
+  await flow.getByText('更正累计已还金额').click();
+  await expect(amount).toHaveValue('0.01');
+});
+
 for (const source of ['home', 'bills'] as const) for (const width of [1440, 390]) {
   test(`四笔可同时标记，乱序返回只更新各自账单 ${source} ${width}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 950 });
@@ -74,7 +102,7 @@ for (const source of ['home', 'bills'] as const) for (const width of [1440, 390]
     await page.goto(source === 'home' ? '/' : '/bills');
     await row(page, source, 102).getByRole('button', { name: entryName(source), exact: true }).click();
     await form(page, width).getByText(width < 1024 ? /记录部分还款|更正累计已还金额/ : '部分已还', { exact: width >= 1024 }).click();
-    await form(page, width).getByRole('spinbutton').fill('12.34');
+    await form(page, width).getByRole('spinbutton').pressSequentially('12.34');
     await confirm(page, width, true);
     await expect(row(page, source, 102).getByText('标记失败，请重试', { exact: true })).toBeVisible();
     await expect(row(page, source, 101).getByRole('button', { name: entryName(source), exact: true })).toBeEnabled();
