@@ -166,6 +166,136 @@ describe('首页年费逐笔确认', () => {
     expect(nextAnnualFee([bill(1,{cards:[{cardId:2}]})],cards,null)?.notice.cardTail).toBeNull();
   });
 
+  describe('同一账单的全额年费减免', () => {
+    const cib = [card(1, '兴业银行', '1234')];
+    const fee = { ...charge(2, 1, 500, '年费'), bankName: '兴业银行', cardLast4: '1234',
+      dateText: '2024-12-25', transactionDate: new Date('2024-12-25T00:00:00+08:00'), sourceCardLast4: null };
+    const refund = { ...fee, sequence: 1, amount: -500, description: '符合条件减免年费' };
+    const reversal = { ...refund, description: '帐户/卡服务费用冲正' };
+    const statement = (...transactions: unknown[]) => bill(1, { period: '2024-12', annualFeeAmount: 500, transactions });
+
+    it('单卡抬头足以归属，减免排在扣款之前或之后都不回退到旧汇总', () => {
+      for (const credit of [refund, reversal]) {
+        expect(nextAnnualFee([statement(credit, fee)], cib, null)).toBeNull();
+        expect(nextAnnualFee([statement(fee, { ...credit, sequence: 3 })], cib, null)).toBeNull();
+      }
+      expect(nextAnnualFee([statement(fee, refund), bill(2)], cib, null)?.notice.billId).toBe(2);
+      expect(nextAnnualFee([statement(refund)], cib, null)?.notice.amount).toBe(500);
+    });
+
+    it.each([
+      ['民生银行', '年费撤销'], ['民生银行', '调减年费KF'], ['邮储银行', '年费'],
+      ['兴业银行', '调减白金卡首年年费'], ['招商银行', '年费调减'], ['招商银行', '服务事件年费调减'],
+      ['农业银行', '年费贷调（客服）20250101'], ['建设银行', '202501年费自动冲减'],
+      ['北京银行', '兑换已出年费'], ['华夏银行', '积分换年费'], ['中国银行', '积分兑换年费'],
+      ['交通银行', '年费返还 年费返还'], ['广发银行', '（返还）年费返还'], ['中信银行', '冲减年费'],
+      ['长沙银行', '人工调帐-调减年费'], ['平安银行', '年费撤销'],
+    ])('%s 的“%s”确有等额入账，同一账单跨日可抵扣原卡年费', (bankName, description) => {
+      const debit = { ...charge(1, 2, 329.90, '附属卡年费'), bankName, sourceCardLast4: '8855' };
+      const credit = { ...debit, sequence: 2, description, amount: '-329.90', dateText: '08/13' };
+      const combined = bill(2, { annualFeeAmount: 329.90, cards: [{cardId: 2}], transactions: [debit, credit] });
+      expect(nextAnnualFee([combined], cards, null)).toBeNull();
+    });
+
+    it.each([
+      ['同额还款', { ...refund, description: '还款' }],
+      ['普通退款', { ...refund, description: '费用返还' }],
+      ['活动返现', { ...refund, description: '免年费活动返现' }],
+      ['零元刷免', { ...refund, amount: 0, description: '消费6次免年费500元' }],
+      ['部分退回', { ...refund, amount: -499.99 }],
+      ['不同币种', { ...refund, currency: 'USD' }],
+      ['不同原卡', { ...refund, sourceCardLast4: '4321' }],
+      ['不同归属', { ...refund, cardId: 2 }],
+      ['冲正不同日', { ...reversal, transactionDate: new Date('2024-12-26T00:00:00+08:00') }],
+      ['冲正缺日期', { ...reversal, transactionDate: null, dateText: null }],
+    ] as const)('%s 时仍提示原扣款', (_, credit) => {
+      expect(nextAnnualFee([statement(fee, credit)], cib, null)?.notice.amount).toBe(500);
+    });
+
+    it('泛称冲正只认兴业唯一配对，其他银行、存在独立服务费或多个候选时保留提醒', () => {
+      const otherBank = [fee, reversal].map(row => ({ ...row, bankName: '北京银行' }));
+      expect(nextAnnualFee([statement(...otherBank)], [card(1, '北京银行', '1234')], null)).not.toBeNull();
+      const otherFee = { ...fee, sequence: 3, description: '帐户/卡服务费用' };
+      expect(nextAnnualFee([statement(fee, reversal, otherFee)], cib, null)).not.toBeNull();
+      expect(nextAnnualFee([statement(fee, refund, reversal)], cib, null)).not.toBeNull();
+      const duplicate = statement(fee, { ...fee, sequence: 3 }, refund);
+      const first = nextAnnualFee([duplicate], cib, null)!;
+      expect(nextAnnualFee([duplicate], cib, first.after)?.notice.amount).toBe(500);
+    });
+
+    it('一张卡跨期不抵扣，合并账单不靠优先显示卡或相同的展示卡尾抵扣', () => {
+      const other = bill(2, { annualFeeAmount: null, transactions: [refund] });
+      expect(nextAnnualFee([statement(fee), other], cib, null)?.notice.billId).toBe(1);
+      const debit = charge(1, 1, 300);
+      const credit = charge(2, 1, -300, '年费退还');
+      for (const [a, b] of [[null, null], ['3096', null], ['7777', '8855'], ['0000', '0000']]) {
+        const transactions = [{ ...debit, sourceCardLast4: a }, { ...credit, sourceCardLast4: b }];
+        expect(nextAnnualFee([{ ...merged, transactions }], cards, null)?.notice.amount).toBe(300);
+      }
+    });
+
+    it('同额无尾扣款可能属于退款卡，已知是另一张卡时只保留另一笔', () => {
+      const debit = { ...charge(1, 2, 300), sourceCardLast4: '8855' };
+      const credit = { ...debit, sequence: 3, amount: -300, description: '年 费退还' };
+      const unknown = charge(2, 1, 300);
+      const ambiguous = { ...merged, transactions: [debit, unknown, credit] };
+      const first = nextAnnualFee([ambiguous], cards, null)!;
+      expect(first.notice.cardTail).toBe('8855');
+      expect(nextAnnualFee([ambiguous], cards, first.after)?.notice.cardTail).toBe('3096');
+      const known = { ...merged, transactions: [debit, { ...unknown, sourceCardLast4: '3096' }, credit] };
+      expect(nextAnnualFee([known], cards, null)?.notice.cardTail).toBe('3096');
+    });
+
+    it('手机卡仅忽略与原卡尾一致的展示后缀，不能用实体主卡覆盖原卡归属', () => {
+      const mobile = { ...charge(1, 1, 200), bankName: '工商银行', sourceCardLast4: '4321',
+        description: '年费（手机信用卡尾号 4321）' };
+      const credit = { ...mobile, sequence: 2, amount: -200, description: '年费退还（手机信用卡尾号 4321）' };
+      const bankCards = [card(1, '工商银行', '3096')];
+      expect(nextAnnualFee([statement(mobile, credit)], bankCards, null)).toBeNull();
+      const other = { ...credit, description: '年费退还（手机信用卡尾号 8765）' };
+      expect(nextAnnualFee([statement(mobile, other)], bankCards, null)).not.toBeNull();
+      expect(nextAnnualFee([statement(mobile, { ...other, sourceCardLast4: '8765' })], bankCards, null)).not.toBeNull();
+    });
+
+    it('补入减免后，旧确认仍能定位，跳过已抵消的首尾两笔，其他扣款的确认标识保持不变', () => {
+      const debits = [500, 200, 100, 50].map((amount, index) => ({ ...fee, sequence: index + 1, amount }));
+      const original = statement(...debits);
+      const first = nextAnnualFee([original], cib, null)!;
+      const second = nextAnnualFee([original], cib, first.after)!;
+      const third = nextAnnualFee([original], cib, second.after)!;
+      const updated = statement(...debits, { ...refund, sequence: 5 }, { ...refund, sequence: 6, amount: -50 });
+      expect(nextAnnualFee([updated], cib, null)?.notice).toEqual(second.notice);
+      expect(nextAnnualFee([updated], cib, first.after)?.notice).toEqual(second.notice);
+      const last = nextAnnualFee([updated], cib, second.after)!;
+      expect(last.notice).toEqual(third.notice);
+      expect(last.after.chargeKey).toBeUndefined();
+      expect(nextAnnualFee([updated], cib, last.after)).toBeNull();
+    });
+
+    it('页面打开后出现冲正，旧按钮不能替下一笔确认，刷新与确认都读取冲正及原卡信息', async () => {
+      const original = nextAnnualFee([statement(fee)], cib, null)!.notice;
+      prisma.card.findMany.mockResolvedValue(cib);
+      prisma.bill.findMany.mockResolvedValue([statement(reversal, fee), bill(2)]);
+      await withServer(async url => {
+        const response = await fetch(url + '/api/dashboard/annual-fee-notice/acknowledge', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ billId: original.billId, chargeKey: original.chargeKey }),
+        });
+        expect(await response.json()).toEqual({ ok: true, updated: false });
+        expect(stored).toBeNull();
+        const summary = await fetch(url + '/api/dashboard/summary');
+        expect(await summary.json()).toMatchObject({ annualFeeNotice: { billId: 2, amount: 100 } });
+      });
+      const [[ack], [summary]] = prisma.bill.findMany.mock.calls;
+      expect(ack.select.transactions).toEqual(summary.include.transactions);
+      expect(ack.select.transactions).toMatchObject({
+        where: { OR: [{ AND: [{ description: { contains: '年' } }, { description: { contains: '费' } }] },
+          { bankName: '兴业银行', description: { contains: '帐户/卡服务费用' } }] },
+        select: { sourceCardLast4: true, transactionDate: true },
+      });
+    });
+  });
+
   it('显示后账单变为已还时，旧按钮不能替下一张账单确认', async () => {
     const notice = nextAnnualFee([merged], cards, null)!.notice;
     prisma.bill.findMany.mockResolvedValue([{ ...merged, paidStatus: 'paid' }, bill(3)]);

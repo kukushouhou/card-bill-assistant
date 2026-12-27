@@ -8,6 +8,7 @@ import { readOverdueBasis, remainingOf } from '../modules/bills/paid';
 import { buildLedger, type LedgerBillInput, type LedgerCard } from '../modules/bills/ledger';
 import {
   ANNUAL_FEE_NOTICE_CURSOR_KEY,
+  CIB_SERVICE_FEE,
   nextAnnualFee,
   parseAnnualFeeNoticeCursor,
   serializeAnnualFeeNoticeCursor,
@@ -55,11 +56,15 @@ const acknowledgeAnnualFeeNoticeSchema = z.object({
   chargeKey: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 
+// 这里只筛候选，兼容银行把“年费”拆行的摘要。用途和逐笔配对仅供首页判断，不改账单入库金额。
 const feeTransactions = {
-  where: { description: { contains: '年费' } },
-  select: { sequence: true, dateText: true, cardId: true, cardLast4: true, bankName: true,
-    description: true, amount: true, currency: true },
-} as const;
+  where: { OR: [
+    { AND: [{ description: { contains: '年' } }, { description: { contains: '费' } }] },
+    { bankName: CIB_SERVICE_FEE.bankName, description: { contains: CIB_SERVICE_FEE.description } },
+  ] },
+  select: { sequence: true, dateText: true, transactionDate: true, cardId: true, cardLast4: true,
+    sourceCardLast4: true, bankName: true, description: true, amount: true, currency: true } as const,
+};
 
 router.get(
   '/summary',

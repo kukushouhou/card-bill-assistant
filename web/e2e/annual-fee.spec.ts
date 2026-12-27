@@ -41,7 +41,10 @@ for (const skin of ['modern', 'warm-ledger']) for (const mode of ['light', 'dark
       await expect(banner).toHaveCSS('border-left-color', primary);
       await expect(banner.locator('.annual-fee-notice-icon')).toHaveCSS('color', primary);
       await expect(banner.locator('.annual-fee-notice-amount')).toHaveCSS('color', primary);
-      await expect(banner.getByRole('button', { name: '确认这笔年费' })).toHaveCSS('background-color', primary);
+      // 手机端使用无填充的操作栏按钮，主色在文字上。桌面端仍使用实色主按钮。
+      const confirm = banner.getByRole('button', { name: '确认这笔年费' });
+      await expect(confirm).toHaveCSS(width === 390 ? 'color' : 'background-color', primary);
+      if (width === 390) await expect(confirm).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(page.locator('.home-ledger .annual-fee-tag').first()).toHaveCSS('color', primary);
       await page.screenshot({ path: testInfo.outputPath('annual-fee-' + width + '.png'), animations: 'disabled' });
     }
@@ -105,6 +108,44 @@ for (const mode of ['light', 'dark']) for (const width of [1440, 1024, 390]) {
 }
 
 for (const width of [1440, 390]) {
+  test(`全额减免和兴业同日冲正不要求确认，真实扣款仍可逐笔查看和确认 ${width}`, async ({ page, request }, testInfo) => {
+    await request.post('/__fixture', { data: { reset: true, dashboardFeeExample: 'waived' } });
+    await page.setViewportSize({ width, height: 900 });
+    const failures: string[] = [];
+    page.on('pageerror', error => failures.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') failures.push(message.text()); });
+    page.on('response', response => {
+      if (response.url().includes('/api/') && response.status() >= 400) failures.push(response.url());
+    });
+    const readSummary = () => page.waitForResponse(r => r.url().endsWith('/api/dashboard/summary'));
+    const initial = readSummary();
+    await page.goto('/');
+    expect((await (await initial).json()).annualFeeNotice).toMatchObject({ billId: 104, amount: 100 });
+    const banner = page.getByRole('status', { name: '已产生年费' });
+    await expect(banner).toContainText('兴业银行');
+    await page.screenshot({ path: testInfo.outputPath('notice.png'), animations: 'disabled' });
+    await banner.getByRole('button', { name: '查看明细' }).click();
+    const rows = page.locator(width === 390 ? '.transaction-mobile-card' : '.transaction-table .ant-table-row');
+    await expect(rows).toHaveCount(6);
+    await expect(rows.filter({ hasText: '符合条件减免年费' })).toBeVisible();
+    await expect(rows.filter({ hasText: '帐户/卡服务费用冲正' })).toBeVisible();
+    if (width === 390) await rows.filter({ hasText: '帐户/卡服务费用冲正' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('details.png'), animations: 'disabled' });
+    if (width === 390) await page.locator('.mobile-nav-back-button').click();
+    else await page.getByRole('dialog', { name: '账单明细', exact: true }).locator('.ant-modal-close').click();
+    const confirm = page.waitForResponse(r => r.url().endsWith('/annual-fee-notice/acknowledge'));
+    await banner.getByRole('button', { name: '确认这笔年费' }).click();
+    expect(await (await confirm).json()).toMatchObject({ updated: true });
+    await expect(banner).toHaveCount(0);
+    const refreshed = readSummary();
+    await page.reload();
+    expect((await (await refreshed).json()).annualFeeNotice).toBeNull();
+    await expect(page.locator(width === 390 ? '.mobile-dashboard' : '.page-desktop')).toBeVisible();
+    await expect(banner).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('after.png'), animations: 'disabled' });
+    expect(failures).toEqual([]);
+  });
+
   test(`确认首页提醒和还款后仍保留账单年费 ${width}`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 900 });
     const data: PagedTransactions = await (await request.get('/api/transactions?billId=104')).json();

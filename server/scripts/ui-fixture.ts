@@ -146,7 +146,10 @@ const delegates: Record<string, any> = {
       }
       return true;
     })
-    .map(b => ({ ...withCard(b), transactions: (include?.transactions || select?.transactions) ? transactions.filter(t => t.billId === b.id && t.description.includes('年费')) : undefined })), findUnique: async ({ where }: any) => { const bill = bills.find(bill => bill.id === where.id); return bill ? withCard(bill) : null; } },
+    .map(b => {
+      const detail = include?.transactions ?? select?.transactions;
+      return { ...withCard(b), transactions: detail ? transactionMatch({ ...detail.where, billId: b.id }) : undefined };
+    }), findUnique: async ({ where }: any) => { const bill = bills.find(bill => bill.id === where.id); return bill ? withCard(bill) : null; } },
   billTransaction: {
     count: async ({ where }: any) => transactionMatch(where).length,
     findMany: async ({ where, orderBy, skip = 0, take = 100 }: any) => {
@@ -298,6 +301,23 @@ app.post('/__fixture', (req, res) => {
       { description: '年费', amount: 0 },
       { description: '日常消费', amount: 1080 },
     ].map((row, index) => ({ ...source, ...row, id: 1040 + index, sequence: index + 1 })));
+  }
+  if (req.body.dashboardFeeExample === 'waived') {
+    // 同一账单有两笔已退年费和一笔实际扣费。让真实的首页查询、确认和明细路由共同读取。
+    const bill = bills.find(row => row.id === 104)!;
+    const source = transactions.find(row => row.billId === bill.id)!;
+    cardRows[bill.cardId - 1].bankName = '兴业银行';
+    bill.annualFeeAmount = 900;
+    transactions = transactions.filter(row => row.billId !== bill.id);
+    transactions.push(...[
+      { description: '符合条件减免年费', amount: -500 },
+      { description: '年费', amount: 500 },
+      { description: '帐户/卡服务费用冲正', amount: -300 },
+      { description: '年费', amount: 300 },
+      { description: '年费', amount: 100 },
+      { description: '日常消费', amount: bill.amount - 100 },
+    ].map((row, index) => ({ ...source, ...row, id: 1040 + index, sequence: index + 1, bankName: '兴业银行',
+      dateText: period + '-10', transactionDate: bill.statementDate })));
   }
   if (req.body.dashboardFeeExample === 'single' || req.body.dashboardFeeExample === 'same-bill') {
     const bill = bills.find(row => row.id === 101)!;
